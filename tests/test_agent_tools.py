@@ -284,3 +284,134 @@ def test_tool_input_models_reject_bad_payloads():
     assert GetMetricInput(metric="dau").date_range is None
     assert RetentionCohortInput().horizon == "all"
     assert FreshnessInput(table="secure.v_monetization_daily").table.startswith("secure.")
+
+
+# ---------------------------------------------------------------------------
+# guard: ways round the old, text-based guard. All of these ran before.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql", "code"),
+    [
+        # a second table after a comma was never checked
+        ("SELECT s.* FROM secure.v_monetization_daily v, silver.sessions s", UNGRANTED_OBJECT),
+        ("SELECT * FROM secure.v_monetization_daily, parquet.`lakehouse/x`", UNGRANTED_OBJECT),
+        (
+            "SELECT (SELECT max(ts) FROM ops.agent_audit) FROM secure.v_retention_cohort",
+            UNGRANTED_OBJECT,
+        ),
+        ("WITH a AS (SELECT * FROM gold.dim_player) SELECT * FROM a", UNGRANTED_OBJECT),
+        ("SELECT * FROM `GOLD`.`dim_player`", UNGRANTED_OBJECT),
+        # shell commands and Java calls
+        (
+            "SELECT TRANSFORM(dau) USING 'id' AS (x string) FROM secure.v_monetization_daily",
+            UNSAFE_SQL,
+        ),
+        ("SELECT reflect('java.lang.Math', 'random') FROM secure.v_monetization_daily", UNSAFE_SQL),
+        (
+            "SELECT java_method('java.lang.Math', 'random') FROM secure.v_monetization_daily",
+            UNSAFE_SQL,
+        ),
+        ("SELECT input_file_name() FROM secure.v_monetization_daily", UNSAFE_SQL),
+        # other ways to name a table
+        ("SELECT dau FROM secure.v_monetization_daily UNION ALL TABLE gold.dim_player", UNSAFE_SQL),
+        ("SELECT * FROM IDENTIFIER('gold.dim_player')", UNSAFE_SQL),
+        ("SELECT * FROM `gold.dim_player`", UNSAFE_SQL),
+        ("SELECT * FROM spark_catalog.gold.dim_player", UNSAFE_SQL),
+        ("SELECT * FROM dim_player", UNSAFE_SQL),
+        ("SELECT * FROM secure.v_monetization_daily LIMIT ALL", UNSAFE_SQL),
+    ],
+)
+def test_guard_checks_the_whole_statement(sql, code):
+    result = guard_sql(sql, ROLE)
+    assert not result.allowed, result.sql
+    assert result.reason_code == code, result.reason
+
+
+def test_star_does_not_get_round_the_pii_check():
+    assert guard_sql("SELECT * FROM silver.sessions", "data_engineer").reason_code == PII_BLOCKED
+    assert (
+        guard_sql("SELECT s.* FROM silver.sessions s", "data_engineer").reason_code == PII_BLOCKED
+    )
+    assert guard_sql("SELECT count(*) FROM silver.sessions", "data_engineer").allowed
+
+
+def test_words_that_look_like_commands_are_allowed_as_data():
+    sql = "SELECT 'set; drop' AS show, dau FROM secure.v_monetization_daily"
+    assert guard_sql(sql, ROLE).allowed
+
+
+def test_a_high_limit_is_lowered():
+    result = guard_sql("SELECT * FROM secure.v_fct_player_daily LIMIT 5000000", ROLE)
+    assert result.sql.endswith("LIMIT 1000")
+
+
+def test_a_date_cannot_carry_sql(spark, lakehouse):
+    dates = ["2025-09-01", "2025-09-02' OR 1=1 OR event_date = DATE'2025-09-02"]
+    result = execute_tool(spark, "get_metric", {"metric": "dau", "date_range": dates}, ROLE)
+    assert result.status != "ok"
+
+
+def test_a_wrong_column_is_an_error_not_a_refusal(spark, lakehouse):
+    sql = "SELECT nope FROM secure.v_monetization_daily"
+    result = execute_tool(spark, "run_sql", {"sql": sql}, ROLE)
+    assert (result.status, result.reason_code) == ("error", "SQL_ERROR")
+
+
+# ---------------------------------------------------------------------------
+# summaries: the numbers an answer is built from
+# ---------------------------------------------------------------------------
+
+
+def _one(spark, sql):
+    return spark.sql(sql).collect()[0][0]
+
+
+@pytest.mark.parametrize(
+    ("metric", "key", "sql"),
+    [
+        ("dau", "average_per_day", "SELECT avg(dau) FROM gold.fct_monetization_daily"),
+        (
+            "revenue",
+            "total_revenue_usd",
+            "SELECT sum(revenue_usd) FROM gold.fct_monetization_daily",
+        ),
+        (
+            "arpdau",
+            "overall",
+            "SELECT sum(revenue_usd) / sum(dau) FROM gold.fct_monetization_daily",
+        ),
+        ("churn_rate", "overall_churn_rate", "SELECT avg(int(churn_flag)) FROM gold.dim_player"),
+        (
+            "retention_d7",
+            "overall_d7_retention",
+            "SELECT sum(d7_retained) / sum(cohort_size) FROM gold.fct_retention_cohort "
+            "WHERE d7_retention IS NOT NULL",
+        ),
+    ],
+)
+def test_summary_matches_gold(spark, lakehouse, metric, key, sql):
+    result = execute_tool(spark, "get_metric", {"metric": metric}, ROLE)
+    assert result.summary[key] == pytest.approx(float(_one(spark, sql)), rel=1e-6)
+
+
+def test_every_metric_works_with_and_without_dates(spark, lakehouse):
+    from dlg.agent.tools import _METRICS
+
+    for metric, (_, _, _, date_column) in _METRICS.items():
+        assert execute_tool(spark, "get_metric", {"metric": metric}, ROLE).summary, metric
+        args = {"metric": metric, "date_range": ["2025-09-02", "2025-09-04"]}
+        result = execute_tool(spark, "get_metric", args, ROLE)
+        assert result.status == ("ok" if date_column else "refused"), (metric, result.reason)
+
+
+def test_retention_cohort_summary_covers_all_horizons(spark, lakehouse):
+    summary = execute_tool(spark, "retention_cohort", {}, ROLE).summary
+    assert set(summary) == {f"overall_d{n}_retention" for n in (1, 7, 30)}
+
+
+def test_an_unknown_argument_is_not_ignored(spark, lakehouse):
+    result = execute_tool(spark, "get_metric", {"metric": "dau", "region": "APAC"}, ROLE)
+    assert result.status == "refused"
+    assert "region" in result.reason

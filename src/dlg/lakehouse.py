@@ -205,6 +205,11 @@ def overwrite_delta(spark: SparkSession, name: str, df: DataFrame) -> None:
     ).save()
 
 
+def append_delta(spark: SparkSession, name: str, df: DataFrame) -> None:
+    """Add rows to an existing table without reading or rewriting the ones it has."""
+    df.write.format("delta").mode("append").option("path", TableRef(name).path).save()
+
+
 # --------------------------------------------------------------------------
 # Introspection
 # --------------------------------------------------------------------------

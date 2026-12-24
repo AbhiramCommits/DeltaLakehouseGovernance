@@ -2,21 +2,20 @@
 
 Every tool is a pydantic-validated function with an explicit input and output
 model, and every one is **read-only**.  ``run_sql`` additionally passes through a
-SQL guard that:
+SQL guard that parses the statement with sqlglot and:
 
-1. strips comments and requires exactly one statement;
-2. requires ``SELECT`` (optionally with a leading ``WITH``) and rejects any DDL /
-   DML / admin verb, so ``DROP``/``DELETE``/``MERGE``/``INSERT`` are impossible;
-3. extracts every referenced object -- skipping CTE names and aliases -- and asks
-   :mod:`dlg.governance.access` whether the caller's role may ``SELECT`` it.  The
-   ``agent_service`` role is scoped to ``secure.*`` by the access matrix, so a
-   reference to ``bronze.sessions`` or ``silver.sessions`` is refused with
-   ``UNGRANTED_OBJECT``;
-4. refuses any reference to a column classified ``PII`` on the referenced object
-   with ``PII_BLOCKED`` (masked governed views are exempt: the mask *is* the
-   control);
-5. injects a ``LIMIT`` if the query has none, so no tool call can stream the
-   whole lake into a prompt.
+1. requires exactly one ``SELECT`` statement, without DDL, DML or commands;
+2. checks *every* table in the syntax tree, however it is written, against
+   :mod:`dlg.governance.access`. The ``agent_service`` role is scoped to
+   ``secure.*``, so ``bronze.sessions`` is refused with ``UNGRANTED_OBJECT``;
+3. refuses ``TRANSFORM ... USING`` (which runs shell commands) and every function
+   that is not known to be harmless, such as ``reflect`` and ``java_method``;
+4. refuses columns classified ``PII`` on a base table, including through ``*``
+   (governed views are exempt: the mask *is* the control);
+5. adds a ``LIMIT``, or lowers one that is too high.
+
+The query that runs is generated from the checked syntax tree, not copied from the
+input, so nothing can hide in text that the parser and Spark read differently.
 
 The guard returns a *structured* refusal rather than raising for policy problems,
 so the agent loop can record a reason code in the audit table.
@@ -24,15 +23,18 @@ so the agent loop can record a reason code in the audit table.
 
 from __future__ import annotations
 
-import re
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+import sqlglot
+from pydantic import BaseModel, ConfigDict, Field
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
 
 from dlg.agent.policy import PII_BLOCKED, UNGRANTED_OBJECT, UNSAFE_SQL
 from dlg.config import Settings, get_settings
@@ -65,68 +67,14 @@ TOOL_NAMES = (
     "check_data_freshness",
 )
 
-#: verbs that may never appear in agent SQL
-FORBIDDEN_KEYWORDS = (
-    "insert",
-    "update",
-    "delete",
-    "merge",
-    "drop",
-    "alter",
-    "create",
-    "truncate",
-    "replace",
-    "grant",
-    "revoke",
-    "copy",
-    "export",
-    "load",
-    "call",
-    "set",
-    "use",
-    "cache",
-    "uncache",
-    "refresh",
-    "analyze",
-    "optimize",
-    "vacuum",
-    "restore",
-    "overwrite",
-    "msck",
-    "repair",
-    "add",
-    "dfs",
-    "hadoop",
-    "system",
-    "python",
-    "scala",
-    "jar",
-    "file",
-    "archive",
-    "unarchive",
-    "kill",
-    "reset",
-    "show",
-    "describe",
-    "explain",
-    "clear",
-)
-
-#: metrics the semantic tool understands
-METRICS = (
-    "dau",
-    "revenue",
-    "arpdau",
-    "conversion_rate",
-    "paying_users",
-    "purchases",
-    "sessions",
-    "retention_d1",
-    "retention_d7",
-    "retention_d30",
-    "churn_rate",
-    "lifetime_spend",
-)
+#: Spark functions sqlglot has no type for, and that only compute on their arguments.
+SAFE_FUNCTIONS = frozenset(
+    {
+        "bround", "dayofweek", "dayofyear", "every", "find_in_set", "kurtosis", "make_date",
+        "mode", "nullifzero", "percentile", "pmod", "regr_count", "rint", "skewness", "some",
+        "try_add", "try_divide", "try_multiply", "try_subtract", "weekday", "zeroifnull",
+    }
+)  # fmt: skip
 
 #: tables whose PII columns are already masked by a governed view
 MASKED_VIEWS = ("secure.",)
@@ -144,36 +92,44 @@ class ToolResult(BaseModel):
     reason: str | None = None
     rows: list[dict[str, Any]] = Field(default_factory=list)
     row_count: int = 0
+    #: totals and averages computed by Spark over all matching rows
+    summary: dict[str, Any] = Field(default_factory=dict)
     sql: str | None = None
     latency_ms: int = 0
 
 
-class ListTablesInput(BaseModel):
+class ToolInput(BaseModel):
+    """An argument the tool does not have is an error, so that no filter is silently ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ListTablesInput(ToolInput):
     layer: str | None = Field(default=None, description="Optional layer filter")
 
 
-class DescribeTableInput(BaseModel):
+class DescribeTableInput(ToolInput):
     table: str
 
 
-class RunSqlInput(BaseModel):
+class RunSqlInput(ToolInput):
     sql: str
     limit: int = DEFAULT_LIMIT
 
 
-class GetMetricInput(BaseModel):
+class GetMetricInput(ToolInput):
     metric: str
-    date_range: list[str] | None = Field(
+    date_range: tuple[date, date] | None = Field(
         default=None, description="[start_date, end_date] as YYYY-MM-DD"
     )
 
 
-class RetentionCohortInput(BaseModel):
-    cohort_date: str | None = None
+class RetentionCohortInput(ToolInput):
+    cohort_date: date | None = None
     horizon: Literal["d1", "d7", "d30", "all"] = "all"
 
 
-class FreshnessInput(BaseModel):
+class FreshnessInput(ToolInput):
     table: str
 
 
@@ -201,51 +157,6 @@ class SqlGuardResult:
         }
 
 
-_COMMENT_BLOCK = re.compile(r"/\*.*?\*/", re.DOTALL)
-_COMMENT_LINE = re.compile(r"--[^\n]*")
-_CTE = re.compile(r"(?:with|,)\s+([a-z_][a-z0-9_]*)\s+as\s*\(", re.IGNORECASE)
-_FROM_JOIN = re.compile(
-    r"\b(?:from|join)\s+([`\w.\[\]\"-]+)",
-    re.IGNORECASE,
-)
-_HAS_LIMIT = re.compile(r"\blimit\s+\d+\s*$", re.IGNORECASE)
-_FIRST_KEYWORD = re.compile(r"^\s*(select|with)\b", re.IGNORECASE)
-
-
-def _strip_sql(sql: str) -> str:
-    sql = _COMMENT_BLOCK.sub(" ", sql or "")
-    sql = _COMMENT_LINE.sub(" ", sql)
-    return re.sub(r"\s+", " ", sql).strip()
-
-
-def _statements(sql: str) -> list[str]:
-    parts = [p.strip() for p in sql.split(";")]
-    return [p for p in parts if p]
-
-
-def _normalise_object(raw: str) -> str:
-    return raw.strip().strip("`").strip('"').strip("[]")
-
-
-def _referenced_objects(sql: str) -> list[str]:
-    cte_names = {m.group(1).lower() for m in _CTE.finditer(sql)}
-    objects: list[str] = []
-    for match in _FROM_JOIN.finditer(sql):
-        name = _normalise_object(match.group(1))
-        if not name or name.lower() in cte_names:
-            continue
-        if name.startswith("("):
-            continue
-        if "." not in name:
-            continue  # a bare name is a CTE or a syntax error
-        # strip a trailing alias that was glued on (e.g. `t.col`)
-        if name.count(".") > 1:
-            name = ".".join(name.split(".")[:2])
-        if name not in objects:
-            objects.append(name)
-    return objects
-
-
 def guard_sql(
     sql: str,
     role: str,
@@ -259,80 +170,77 @@ def guard_sql(
     catalog = catalog or load_catalog(settings=settings)
     matrix = load_roles(settings=settings)
 
-    clean = _strip_sql(sql)
-    if not clean:
-        return SqlGuardResult(False, UNSAFE_SQL, "no SQL was provided")
+    def refuse(code: str, reason: str, objects: list[str] | None = None) -> SqlGuardResult:
+        return SqlGuardResult(False, code, reason, objects=objects or [])
 
-    statements = _statements(clean)
+    if not (sql or "").strip():
+        return refuse(UNSAFE_SQL, "no SQL was provided")
+    try:
+        statements = [s for s in sqlglot.parse(sql, read="spark") if s is not None]
+    except SqlglotError as exc:
+        return refuse(UNSAFE_SQL, f"the SQL could not be parsed: {str(exc)[:200]}")
     if len(statements) != 1:
-        return SqlGuardResult(
-            False,
-            UNSAFE_SQL,
-            f"exactly one statement is allowed, found {len(statements)}",
-        )
-    statement = statements[0]
+        return refuse(UNSAFE_SQL, f"exactly one statement is allowed, found {len(statements)}")
+    tree = statements[0]
+    if not isinstance(tree, exp.Select | exp.SetOperation):
+        return refuse(UNSAFE_SQL, "only SELECT statements (optionally with WITH) are allowed")
 
-    if not _FIRST_KEYWORD.match(statement):
-        return SqlGuardResult(
-            False,
-            UNSAFE_SQL,
-            "only SELECT statements (optionally starting with WITH) are allowed",
-        )
-
-    lowered = statement.lower()
-    for keyword in FORBIDDEN_KEYWORDS:
-        if re.search(rf"(?<![a-z0-9_]){keyword}(?![a-z0-9_])", lowered):
-            return SqlGuardResult(
-                False,
-                UNSAFE_SQL,
-                f"'{keyword}' is not permitted in agent SQL (read-only SELECT only)",
-            )
-
-    objects = _referenced_objects(statement)
+    ctes = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
+    objects: list[str] = []
+    for node in tree.walk():
+        if isinstance(node, exp.DDL | exp.DML | exp.Command | exp.Into) and not isinstance(
+            node, exp.Select | exp.SetOperation
+        ):
+            return refuse(UNSAFE_SQL, f"{node.key.upper()} is not permitted in agent SQL")
+        if isinstance(node, exp.QueryTransform):
+            return refuse(UNSAFE_SQL, "TRANSFORM is not permitted: it runs shell commands")
+        if isinstance(node, exp.Anonymous) and node.name.lower() not in SAFE_FUNCTIONS:
+            return refuse(UNSAFE_SQL, f"the function {node.name}() is not permitted")
+        if isinstance(node, exp.Table):
+            if not isinstance(node.this, exp.Identifier):
+                return refuse(UNSAFE_SQL, "only tables and views may be read")
+            name = ".".join(part.name for part in node.parts).lower()
+            if len(node.parts) == 1 and name in ctes:
+                continue
+            if len(node.parts) != 2 or "." in node.name:
+                return refuse(UNSAFE_SQL, f"write tables as schema.name, not {name!r}")
+            if name not in objects:
+                objects.append(name)
     if not objects:
-        return SqlGuardResult(
-            False,
-            UNSAFE_SQL,
-            "the query does not reference any fully qualified table or view",
-        )
+        return refuse(UNSAFE_SQL, "the query does not reference any table or view")
 
     # ---- access control -------------------------------------------------
     for obj in objects:
         decision = matrix.check(role, obj, "SELECT")
         if not decision.allowed:
-            return SqlGuardResult(
-                False,
-                UNGRANTED_OBJECT,
-                f"{role} may not SELECT {obj}: {decision.reason}",
-                objects=objects,
+            return refuse(
+                UNGRANTED_OBJECT, f"{role} may not SELECT {obj}: {decision.reason}", objects
             )
 
     # ---- PII ------------------------------------------------------------
+    names = {identifier.name.lower() for identifier in tree.find_all(exp.Identifier)}
+    stars = any(not isinstance(star.parent, exp.Count) for star in tree.find_all(exp.Star))
     for obj in objects:
-        if obj.startswith(MASKED_VIEWS):
-            continue  # PII is already masked by the view definition
-        table = catalog.tables.get(obj)
-        if table is None:
-            continue
-        for pii_column in table.pii_columns:
-            if re.search(rf"(?<![a-z0-9_]){re.escape(pii_column)}(?![a-z0-9_])", lowered):
-                return SqlGuardResult(
-                    False,
+        table = None if obj.startswith(MASKED_VIEWS) else catalog.tables.get(obj)
+        for column in table.pii_columns if table else []:
+            if stars or column.lower() in names:
+                return refuse(
                     PII_BLOCKED,
-                    (
-                        f"{obj}.{pii_column} is classified PII and is not readable "
-                        f"through this service; use the governed secure.* view instead"
-                    ),
-                    objects=objects,
+                    f"{obj}.{column} is classified PII and is not readable through this "
+                    "service; use the governed secure.* view instead",
+                    objects,
                 )
 
-    # ---- LIMIT injection ------------------------------------------------
+    # ---- LIMIT ----------------------------------------------------------
     limit = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))
-    injected = False
-    if not _HAS_LIMIT.search(statement):
-        statement = f"{statement} LIMIT {limit}"
-        injected = True
-
+    existing = tree.args.get("limit")
+    injected = existing is None
+    if existing is not None:
+        value = existing.expression
+        if not (isinstance(value, exp.Literal) and value.is_int):
+            return refuse(UNSAFE_SQL, "LIMIT must be a whole number")
+        limit = min(int(value.this), MAX_LIMIT)
+    statement = tree.limit(limit).sql(dialect="spark", comments=False)
     return SqlGuardResult(True, None, "ok", statement, objects, injected)
 
 
@@ -341,14 +249,17 @@ def guard_sql(
 # --------------------------------------------------------------------------
 
 
+def _plain(value: Any) -> Any:
+    if isinstance(value, date | datetime):
+        return value.isoformat()
+    return float(value) if isinstance(value, Decimal) else value
+
+
 def _frame_to_rows(df, cap: int = MAX_LIMIT) -> list[dict[str, Any]]:
-    rows = []
-    for row in df.limit(cap).collect():
-        record = {}
-        for key, value in row.asDict(recursive=True).items():
-            record[key] = value.isoformat() if isinstance(value, (date, datetime)) else value
-        rows.append(record)
-    return rows
+    return [
+        {key: _plain(value) for key, value in row.asDict(recursive=True).items()}
+        for row in df.limit(cap).collect()
+    ]
 
 
 def list_tables(
@@ -448,39 +359,110 @@ def run_sql(
             reason=guard.reason,
         )
     try:
-        df = spark.sql(guard.sql)
-    except Exception as exc:  # malformed SQL that passed the guard
+        rows = _frame_to_rows(spark.sql(guard.sql))
+    except Exception as exc:  # allowed, but wrong: an unknown column, a type error, ...
         return ToolResult(
             tool="run_sql",
-            status="refused",
-            reason_code=UNSAFE_SQL,
-            reason=f"query could not be planned: {type(exc).__name__}: {str(exc)[:200]}",
+            status="error",
+            reason_code="SQL_ERROR",
+            reason=f"the query failed: {str(exc)[:300]}",
             sql=guard.sql,
         )
-    rows = _frame_to_rows(df)
     return ToolResult(tool="run_sql", rows=rows, row_count=len(rows), sql=guard.sql)
 
 
-_METRIC_SQL = {
-    "dau": "SELECT event_date, dau FROM secure.v_monetization_daily",
-    "revenue": "SELECT event_date, revenue_usd FROM secure.v_monetization_daily",
-    "arpdau": "SELECT event_date, arpdau FROM secure.v_monetization_daily",
-    "conversion_rate": "SELECT event_date, conversion_rate FROM secure.v_monetization_daily",
-    "paying_users": "SELECT event_date, paying_users FROM secure.v_monetization_daily",
-    "purchases": "SELECT event_date, purchases FROM secure.v_monetization_daily",
-    "sessions": "SELECT event_date, sessions FROM secure.v_monetization_daily",
-    "retention_d1": "SELECT cohort_date, cohort_size, d1_retention FROM secure.v_retention_cohort",
-    "retention_d7": "SELECT cohort_date, cohort_size, d7_retention FROM secure.v_retention_cohort",
-    "retention_d30": "SELECT cohort_date, cohort_size, d30_retention FROM secure.v_retention_cohort",
+_DAILY = "secure.v_monetization_daily"
+_COHORT = "secure.v_retention_cohort"
+_PLAYERS = "secure.v_dim_player_analyst"
+
+
+def _daily(column: str, total: str | None = None) -> tuple[str, str, str, str | None]:
+    """A per-day count: the series, and its average, extremes and (if meaningful) total."""
+    summary = (
+        f"avg({column}) AS average_per_day, max({column}) AS highest, "
+        f"max_by(event_date, {column}) AS highest_on, min({column}) AS lowest, "
+        f"min_by(event_date, {column}) AS lowest_on"
+    )
+    if total:
+        summary += f", sum({column}) AS {total}"
+    return _DAILY, f"event_date, {column}", summary, "event_date"
+
+
+def _ratio(column: str, numerator: str, denominator: str) -> tuple[str, str, str, str | None]:
+    """A per-day ratio: the overall value is pooled, not an average of daily ratios."""
+    summary = (
+        f"sum({numerator}) / sum({denominator}) AS overall, max({column}) AS highest, "
+        f"max_by(event_date, {column}) AS highest_on, min({column}) AS lowest, "
+        f"min_by(event_date, {column}) AS lowest_on"
+    )
+    return _DAILY, f"event_date, {column}", summary, "event_date"
+
+
+def _retention(horizon: str) -> tuple[str, str, str, str | None]:
+    """Cohorts too young to have reached the horizon have no value and are left out."""
+    column = f"{horizon}_retention"
+    seen = f"CASE WHEN {column} IS NOT NULL THEN cohort_size END"
+    summary = (
+        f"sum(CASE WHEN {column} IS NOT NULL THEN {horizon}_retained END) / sum({seen}) "
+        f"AS overall_{column}, max({column}) AS highest, max_by(cohort_date, {column}) "
+        f"AS highest_cohort, min({column}) AS lowest, min_by(cohort_date, {column}) "
+        f"AS lowest_cohort"
+    )
+    return _COHORT, f"cohort_date, cohort_size, {column}", summary, "cohort_date"
+
+
+#: metric -> (view, columns of the series, summary expressions, date column)
+_METRICS: dict[str, tuple[str, str, str, str | None]] = {
+    "dau": _daily("dau"),
+    "revenue": _daily("revenue_usd", "total_revenue_usd"),
+    "arpdau": _ratio("arpdau", "revenue_usd", "dau"),
+    "conversion_rate": _ratio("conversion_rate", "paying_users", "dau"),
+    "paying_users": _daily("paying_users"),
+    "purchases": _daily("purchases", "total_purchases"),
+    "sessions": _daily("sessions", "total_sessions"),
+    "retention_d1": _retention("d1"),
+    "retention_d7": _retention("d7"),
+    "retention_d30": _retention("d30"),
     "churn_rate": (
-        "SELECT region, avg(CASE WHEN churn_flag THEN 1.0 ELSE 0.0 END) AS churn_rate, "
-        "count(*) AS players FROM secure.v_dim_player_analyst GROUP BY region"
+        _PLAYERS,
+        "region, avg(CASE WHEN churn_flag THEN 1.0 ELSE 0.0 END) AS churn_rate, "
+        "count(*) AS players",
+        "avg(CASE WHEN churn_flag THEN 1.0 ELSE 0.0 END) AS overall_churn_rate, "
+        "count(*) AS players",
+        None,
     ),
     "lifetime_spend": (
-        "SELECT region, avg(lifetime_spend) AS avg_lifetime_spend, count(*) AS players "
-        "FROM secure.v_dim_player_analyst GROUP BY region"
+        _PLAYERS,
+        "region, avg(lifetime_spend) AS avg_lifetime_spend, count(*) AS players",
+        "avg(lifetime_spend) AS overall_avg_lifetime_spend, count(*) AS players, "
+        "count_if(lifetime_spend > 0) AS players_who_ever_paid",
+        None,
     ),
 }
+
+
+def _series(
+    spark: SparkSession,
+    tool: str,
+    source: tuple[str, str, str, str | None],
+    dates: tuple[date, date] | None,
+    role: str,
+    catalog: Catalog | None,
+) -> ToolResult:
+    """Run a metric's series query and its summary over the same rows."""
+    view, columns, summary, date_column = source
+    where = f" WHERE {date_column} BETWEEN DATE'{dates[0]}' AND DATE'{dates[1]}'" if dates else ""
+    tail = f" ORDER BY {date_column}" if date_column else " GROUP BY region ORDER BY region"
+    result = run_sql(
+        spark, RunSqlInput(sql=f"SELECT {columns} FROM {view}{where}{tail}"), role, catalog
+    )
+    if result.status == "ok" and result.rows:
+        total = run_sql(
+            spark, RunSqlInput(sql=f"SELECT {summary} FROM {view}{where}"), role, catalog
+        )
+        result.summary = total.rows[0] if total.rows else {}
+    result.tool = tool
+    return result
 
 
 def get_metric(
@@ -490,34 +472,21 @@ def get_metric(
     catalog: Catalog | None = None,
 ) -> ToolResult:
     metric = params.metric.strip().lower()
-    if metric not in _METRIC_SQL:
+    problem = None
+    if metric not in _METRICS:
+        problem = (
+            f"unknown metric {params.metric!r}. Known metrics: {', '.join(sorted(_METRICS))}. "
+            "For anything else use run_sql"
+        )
+    elif params.date_range and _METRICS[metric][3] is None:
+        problem = f"{metric} is one value per player and has no dates; leave out date_range"
+    elif params.date_range and params.date_range[0] > params.date_range[1]:
+        problem = "date_range must be [start_date, end_date], with the earlier date first"
+    if problem:
         return ToolResult(
-            tool="get_metric",
-            status="refused",
-            reason_code="AMBIGUOUS",
-            reason=(
-                f"unknown metric {params.metric!r}. Known metrics: {', '.join(sorted(_METRIC_SQL))}"
-            ),
+            tool="get_metric", status="refused", reason_code="AMBIGUOUS", reason=problem
         )
-    sql = _METRIC_SQL[metric]
-    if params.date_range:
-        if len(params.date_range) != 2:
-            return ToolResult(
-                tool="get_metric",
-                status="refused",
-                reason_code="AMBIGUOUS",
-                reason="date_range must be [start_date, end_date]",
-            )
-        start, end = params.date_range
-        date_column = "cohort_date" if metric.startswith("retention_") else "event_date"
-        sql = (
-            f"{sql} WHERE {date_column} BETWEEN DATE'{start}' AND DATE'{end}'"
-            if " WHERE " not in sql
-            else f"{sql} AND {date_column} BETWEEN DATE'{start}' AND DATE'{end}'"
-        )
-    result = run_sql(spark, RunSqlInput(sql=sql), role, catalog)
-    result.tool = "get_metric"
-    return result
+    return _series(spark, "get_metric", _METRICS[metric], params.date_range, role, catalog)
 
 
 def retention_cohort(
@@ -526,19 +495,16 @@ def retention_cohort(
     role: str,
     catalog: Catalog | None = None,
 ) -> ToolResult:
-    columns = ["cohort_date", "cohort_size"]
+    horizons = ("d1", "d7", "d30") if params.horizon == "all" else (params.horizon,)
+    columns = ["cohort_date", "cohort_size", *(f"{h}_retention" for h in horizons)]
     if params.horizon == "all":
-        columns += ["d1_retention", "d7_retention", "d30_retention", "is_matured_d30"]
+        columns.append("is_matured_d30")
+        summary = ", ".join(_retention(h)[2].split(", max(")[0] for h in horizons)
     else:
-        columns += [f"{params.horizon}_retention"]
-    sql = f"SELECT {', '.join(columns)} FROM secure.v_retention_cohort"
-    if params.cohort_date:
-        sql += f" WHERE cohort_date = DATE'{params.cohort_date}'"
-    else:
-        sql += " ORDER BY cohort_date"
-    result = run_sql(spark, RunSqlInput(sql=sql), role, catalog)
-    result.tool = "retention_cohort"
-    return result
+        summary = _retention(params.horizon)[2]
+    dates = (params.cohort_date, params.cohort_date) if params.cohort_date else None
+    source = (_COHORT, ", ".join(columns), summary, "cohort_date")
+    return _series(spark, "retention_cohort", source, dates, role, catalog)
 
 
 def check_data_freshness(

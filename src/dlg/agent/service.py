@@ -2,24 +2,27 @@
 
 Endpoints:
 
-* ``POST /ask``   -- ``{"question": "...", "role": "..."}``; the role may also be
-  supplied via the ``X-DLG-Role`` header. The header, when present, wins, so a
-  body cannot silently escalate privileges.
-* ``GET /health`` -- liveness plus the loaded tool list and the default role.
+* ``POST /ask``   -- ``{"question": "..."}``.
+* ``GET /health`` -- liveness, the tool list and the model in use.
 * ``GET /tools``  -- the typed tool registry (name, description, input model).
-* ``GET /audit``  -- recent rows from ``ops.agent_audit``.
+* ``GET /audit``  -- recent rows from ``ops.agent_audit``, for roles that may read it.
+
+A request runs as ``agent_service``, which can only read ``secure.*``. To get another
+role, send a key from ``DLG_API_KEYS`` as ``Authorization: Bearer <key>``. The role
+belongs to the key: a caller cannot choose one.
 
 Run it with ``make serve`` (uvicorn on 127.0.0.1:8000).
 """
 
 from __future__ import annotations
 
-from typing import Any
+import hmac
+from typing import Annotated, Any
 
-from fastapi import FastAPI, Header, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 
-from dlg.agent.agent import ask, recent_audit
+from dlg.agent.agent import AUDIT_TABLE, ask, recent_audit
 from dlg.agent.llm import TOOL_SPECS
 from dlg.agent.tools import (
     DescribeTableInput,
@@ -30,7 +33,7 @@ from dlg.agent.tools import (
     RunSqlInput,
 )
 from dlg.config import get_settings
-from dlg.governance.access import load_roles
+from dlg.governance.access import check_access
 from dlg.spark import get_spark
 
 __all__ = ["app", "AskRequest", "AskResponse"]
@@ -57,8 +60,23 @@ _INPUT_MODELS = {
 
 
 class AskRequest(BaseModel):
-    question: str = Field(min_length=1)
-    role: str | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=2000)
+
+
+def caller_role(authorization: str | None = Header(default=None)) -> str:
+    """The role of the caller's key, or the default role if there is no key."""
+    if authorization is None:
+        return DEFAULT_ROLE
+    given = authorization.removeprefix("Bearer ").strip().encode()
+    for key, role in get_settings().api_keys.items():
+        if hmac.compare_digest(given, key.encode()):
+            return role
+    raise HTTPException(status_code=401, detail="unknown API key")
+
+
+Role = Annotated[str, Depends(caller_role)]
 
 
 class AskResponse(BaseModel):
@@ -74,20 +92,18 @@ class AskResponse(BaseModel):
     row_count: int = 0
     rows: list[dict[str, Any]] = Field(default_factory=list)
     steps: list[dict[str, Any]] = Field(default_factory=list)
+    unverified_numbers: list[str] = Field(default_factory=list)
     latency_ms: int = 0
 
 
 @app.get("/health")
 def health() -> dict[str, Any]:
     settings = get_settings()
-    roles = load_roles()
     return {
         "status": "ok",
         "default_role": DEFAULT_ROLE,
-        "roles": roles.role_names,
         "tools": sorted(TOOL_SPECS),
         "provider": settings.llm_model if settings.llm_base_url else "stub-rule-based",
-        "lake_root": settings.lake_root,
     }
 
 
@@ -107,27 +123,15 @@ def tools() -> dict[str, Any]:
 
 
 @app.get("/audit")
-def audit(limit: int = 50) -> dict[str, Any]:
-    spark = get_spark("dlg-agent-audit")
-    rows = recent_audit(spark, limit=limit)
+def audit(role: Role, limit: Annotated[int, Query(ge=1, le=1000)] = 50) -> dict[str, Any]:
+    decision = check_access(role, AUDIT_TABLE, "SELECT")
+    if not decision.allowed:
+        raise HTTPException(status_code=403, detail=decision.reason)
+    rows = recent_audit(get_spark("dlg-agent-audit"), limit=limit)
     return {"count": len(rows), "rows": rows}
 
 
 @app.post("/ask", response_model=AskResponse)
-def ask_endpoint(
-    request: AskRequest,
-    x_dlg_role: str | None = Header(default=None, alias="X-DLG-Role"),
-) -> AskResponse:
-    role = x_dlg_role or request.role or DEFAULT_ROLE
-    # A role supplied in the body is accepted only when it is a known role; the
-    # header always takes precedence so a caller cannot escalate via the payload.
-    if (
-        x_dlg_role is None
-        and request.role is not None
-        and request.role not in load_roles().role_names
-    ):
-        raise HTTPException(status_code=400, detail=f"unknown role {request.role!r}")
-
-    spark = get_spark("dlg-agent")
-    response = ask(spark, request.question, role)
+def ask_endpoint(request: AskRequest, role: Role) -> AskResponse:
+    response = ask(get_spark("dlg-agent"), request.question, role)
     return AskResponse(**response.as_dict())

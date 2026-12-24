@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str = "stub-rule-based"
+    #: Keys for the HTTP service, as JSON: ``{"<key>": "<role>"}``. A request without
+    #: a key gets the ``agent_service`` role and nothing else.
+    api_keys: dict[str, str] = {}
 
     @field_validator("scale")
     @classmethod
