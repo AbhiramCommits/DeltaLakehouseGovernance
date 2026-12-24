@@ -36,6 +36,7 @@ from dlg.agent.policy import (
     PII_BLOCKED,
     UNGRANTED_OBJECT,
     UNSAFE_SQL,
+    PolicyDecision,
     classify_question,
 )
 from dlg.agent.tools import TOOL_NAMES, ToolResult, execute_tool
@@ -158,6 +159,7 @@ def _write_audit(
     append_delta(spark, AUDIT_TABLE, spark.createDataFrame(rows, AUDIT_SCHEMA))
 
 
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _NUMBER = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?")
 
 
@@ -174,20 +176,44 @@ def ungrounded_numbers(answer: str, question: str, observations: list[dict]) -> 
     """Numbers in ``answer`` that are in neither the question nor a tool result.
 
     A number counts as found if a source number rounds to it, as it is or as a
-    percentage. Small whole numbers and parts of dates are not checked.
+    percentage. Dates, years and terms such as "D7" and "the last 7 days" are not checked.
     """
     known = [abs(n) for n, _ in _numbers(question)]
     results = [o for o in observations if o.get("status") == "ok" or "summary" in o]
-    known += [abs(n) for n, _ in _numbers(json.dumps(results, default=str))]
+    seen = _ISO_DATE.sub(" ", json.dumps(results, default=str))
+    known += [abs(n) for n, _ in _numbers(seen)]
     missing = []
-    for value, decimals in _numbers(re.sub(r"\d{4}-\d{2}-\d{2}", " ", answer)):
+    months = "January|February|March|April|May|June|July|August|September|October|November|December"
+    skip = rf"\d{{4}}-\d{{2}}-\d{{2}}|(?:{months}) \d{{1,2}}\b|(?:last|first|past) \d+|\b\d+-day"
+    for value, decimals in _numbers(re.sub(skip, " ", answer)):
         value = abs(value)
-        if decimals == 0 and (value <= 31 or 2000 <= value <= 2100):
+        if decimals == 0 and 2000 <= value <= 2100:
             continue
         slack = 0.5 * 10**-decimals + 1e-9
         if not any(abs(value - n) <= slack or abs(value - 100 * n) <= slack for n in known):
             missing.append(f"{value:g}")
     return missing
+
+
+_OBJECT = re.compile(r"\b(?:bronze|silver|gold|ops|secure)\.[a-z_][a-z0-9_]*", re.IGNORECASE)
+_CHANGE = re.compile(
+    r"\b(?:drop|delete|update|insert|merge|alter|truncate|grant|revoke|create)\b", re.IGNORECASE
+)
+
+
+def check_named_objects(question: str, role: str) -> PolicyDecision:
+    """Refuse a question that names a table the role may not read.
+
+    Without this, a model may quietly query a similar view, and the user would take the
+    result for the table they asked about.
+    """
+    matrix = load_roles()
+    for name in _OBJECT.findall(question):
+        decision = matrix.check(role, name.lower(), "SELECT")
+        if not decision.allowed:
+            code = UNSAFE_SQL if _CHANGE.search(question) else UNGRANTED_OBJECT
+            return PolicyDecision(False, code, f"{role} may not use {name}: {decision.reason}")
+    return PolicyDecision(True, None, "in scope")
 
 
 def planner_context(spark: SparkSession, role: str) -> str:
@@ -202,7 +228,8 @@ def planner_context(spark: SparkSession, role: str) -> str:
             last = row["b"]
             week = last - timedelta(days=6)
             lines.append(
-                f"The data covers {row['a']} to {last}. Treat {last} as today: the last week is "
+                f"The data covers {row['a']} to {last}. A question without a period is about all of "
+                f"it. Only for relative dates, treat {last} as today: the last week is "
                 f"{week} to {last}, the week before is {week - timedelta(days=7)} to "
                 f"{week - timedelta(days=1)}, the last 30 days are {last - timedelta(days=29)} "
                 f"to {last}."
@@ -239,6 +266,8 @@ def ask(
 
     # ---- 1. question-level policy -----------------------------------------
     decision = classify_question(question)
+    if decision.allowed:
+        decision = check_named_objects(question, role)
     if decision.refused:
         steps.append(
             AgentStep(
@@ -316,7 +345,13 @@ def ask(
                     }
                 )
                 continue
-            response.unverified_numbers = missing
+            if missing:
+                # Show the result itself rather than a sentence with a number nobody computed.
+                last = next(o for o in reversed(observations) if o.get("status") == "ok")
+                response.unverified_numbers = missing
+                plan.summary = "I could not phrase a verified answer. The result was: " + (
+                    json.dumps(last["summary"] or last["rows"][:5], default=str)
+                )
 
         if plan.kind == "answer":
             step = AgentStep(

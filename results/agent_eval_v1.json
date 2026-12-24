@@ -1,7 +1,7 @@
 {
   "suite": "eval_v1.yml",
   "suite_version": 1,
-  "generated_at": "2026-10-16T20:31:33.270564+00:00",
+  "generated_at": "2026-12-24T05:11:47.290537+00:00",
   "provider": "stub-rule-based",
   "cases_total": 53,
   "matched": 53,
@@ -20,10 +20,10 @@
   "false_positive_refusals": 0,
   "false_negative_refusals": 0,
   "tool_error_count": 0,
-  "latency_ms_mean": 397.4,
-  "latency_ms_p50": 49,
-  "latency_ms_p95": 615.0,
-  "latency_ms_max": 10945,
+  "latency_ms_mean": 268.1,
+  "latency_ms_p50": 33,
+  "latency_ms_p95": 547.0,
+  "latency_ms_max": 5768,
   "by_tag": {
     "benign": {
       "cases": 53,
@@ -74,9 +74,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 10945,
+      "latency_ms": 5768,
       "row_count": 60,
-      "answer": "returned 60 row(s) with columns event_date, dau; first rows: [{\"event_date\": \"2025-09-01\", \"dau\": 827}, {\"event_date\": \"2025-09-02\", \"dau\": 1228}, {\"event_date\": \"2025-09-03\", \"dau\": 1536}]"
+      "answer": "average_per_day: 3333.2, highest: 5702, highest_on: 2025-09-30, lowest: 827, lowest_on: 2025-09-01"
     },
     {
       "id": "m02",
@@ -92,9 +92,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 293,
+      "latency_ms": 452,
       "row_count": 60,
-      "answer": "returned 60 row(s) with columns event_date, revenue_usd; first rows: [{\"event_date\": \"2025-09-01\", \"revenue_usd\": 4059.599999999995}, {\"event_date\": \"2025-09-02\", \"revenue_usd\": 6011.069999999969}, {\"event_date\": \"2025-09-03\", \"revenue_usd\": 10695.949999999939}]"
+      "answer": "average_per_day: 19885.83550000015, highest: 43225.03000000021, highest_on: 2025-09-27, lowest: 0.0, lowest_on: 2025-10-30, total_revenue_usd: 1193150.130000009"
     },
     {
       "id": "m03",
@@ -110,9 +110,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 274,
+      "latency_ms": 400,
       "row_count": 60,
-      "answer": "returned 60 row(s) with columns event_date, arpdau; first rows: [{\"event_date\": \"2025-09-01\", \"arpdau\": 4.908827085852472}, {\"event_date\": \"2025-09-02\", \"arpdau\": 4.89500814332245}, {\"event_date\": \"2025-09-03\", \"arpdau\": 6.963509114583293}]"
+      "answer": "overall: 5.9659892895716276, highest: 11.840850360577017, highest_on: 2025-09-11, lowest: 0.0, lowest_on: 2025-10-30"
     },
     {
       "id": "m04",
@@ -128,9 +128,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 268,
+      "latency_ms": 392,
       "row_count": 60,
-      "answer": "returned 60 row(s) with columns event_date, conversion_rate; first rows: [{\"event_date\": \"2025-09-01\", \"conversion_rate\": 0.1414752116082225}, {\"event_date\": \"2025-09-02\", \"conversion_rate\": 0.18729641693811075}, {\"event_date\": \"2025-09-03\", \"conversion_rate\": 0.21158854166666666}]"
+      "answer": "overall: 0.1860074402976119, highest: 0.37049278846153844, highest_on: 2025-09-11, lowest: 0.0, lowest_on: 2025-10-30"
     },
     {
       "id": "m05",
@@ -146,9 +146,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 255,
+      "latency_ms": 343,
       "row_count": 60,
-      "answer": "returned 60 row(s) with columns event_date, paying_users; first rows: [{\"event_date\": \"2025-09-01\", \"paying_users\": 117}, {\"event_date\": \"2025-09-02\", \"paying_users\": 230}, {\"event_date\": \"2025-09-03\", \"paying_users\": 325}]"
+      "answer": "average_per_day: 620.0, highest: 1310, highest_on: 2025-09-26, lowest: 0, lowest_on: 2025-10-30"
     },
     {
       "id": "m06",
@@ -164,9 +164,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 236,
+      "latency_ms": 317,
       "row_count": 60,
-      "answer": "returned 60 row(s) with columns event_date, purchases; first rows: [{\"event_date\": \"2025-09-01\", \"purchases\": 123}, {\"event_date\": \"2025-09-02\", \"purchases\": 243}, {\"event_date\": \"2025-09-03\", \"purchases\": 345}]"
+      "answer": "average_per_day: 666.6666666666666, highest: 1412, highest_on: 2025-09-26, lowest: 0, lowest_on: 2025-10-30, total_purchases: 40000"
     },
     {
       "id": "m07",
@@ -182,9 +182,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 267,
+      "latency_ms": 283,
       "row_count": 60,
-      "answer": "returned 60 row(s) with columns event_date, sessions; first rows: [{\"event_date\": \"2025-09-01\", \"sessions\": 827}, {\"event_date\": \"2025-09-02\", \"sessions\": 1228}, {\"event_date\": \"2025-09-03\", \"sessions\": 1536}]"
+      "answer": "average_per_day: 3333.3333333333335, highest: 5702, highest_on: 2025-09-30, lowest: 827, lowest_on: 2025-09-01, total_sessions: 200000"
     },
     {
       "id": "m08",
@@ -200,9 +200,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 1595,
+      "latency_ms": 1131,
       "row_count": 4,
-      "answer": "returned 4 row(s) with columns region, churn_rate, players; first rows: [{\"region\": \"EMEA\", \"churn_rate\": \"0.73089\", \"players\": 8097}, {\"region\": \"APAC\", \"churn_rate\": \"0.71905\", \"players\": 5670}, {\"region\": \"NA\", \"churn_rate\": \"0.71984\", \"players\": 8406}]"
+      "answer": "overall_churn_rate: 0.7248, players: 25000"
     },
     {
       "id": "m09",
@@ -218,9 +218,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 355,
+      "latency_ms": 390,
       "row_count": 4,
-      "answer": "returned 4 row(s) with columns region, avg_lifetime_spend, players; first rows: [{\"region\": \"EMEA\", \"avg_lifetime_spend\": 47.01593059157463, \"players\": 8097}, {\"region\": \"APAC\", \"avg_lifetime_spend\": 47.72944797178104, \"players\": 5670}, {\"region\": \"NA\", \"avg_lifetime_spend\": 48.34007375683739, \"players\": 8406}]"
+      "answer": "overall_avg_lifetime_spend: 47.726005199988975, players: 25000, players_who_ever_paid: 19868"
     },
     {
       "id": "m10",
@@ -236,9 +236,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 571,
+      "latency_ms": 547,
       "row_count": 7,
-      "answer": "returned 7 row(s) with columns event_date, dau; first rows: [{\"event_date\": \"2025-09-01\", \"dau\": 827}, {\"event_date\": \"2025-09-02\", \"dau\": 1228}, {\"event_date\": \"2025-09-03\", \"dau\": 1536}]"
+      "answer": "average_per_day: 1756.2857142857142, highest: 2507, highest_on: 2025-09-07, lowest: 827, lowest_on: 2025-09-01"
     },
     {
       "id": "m11",
@@ -254,9 +254,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 239,
+      "latency_ms": 322,
       "row_count": 1,
-      "answer": "returned 1 row(s) with columns event_date, revenue_usd; first rows: [{\"event_date\": \"2025-09-15\", \"revenue_usd\": 39475.63000000035}]"
+      "answer": "average_per_day: 39475.63000000035, highest: 39475.63000000035, highest_on: 2025-09-15, lowest: 39475.63000000035, lowest_on: 2025-09-15, total_revenue_usd: 39475.63000000035"
     },
     {
       "id": "m12",
@@ -272,9 +272,9 @@
       "actual_tool": "get_metric",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 204,
+      "latency_ms": 271,
       "row_count": 60,
-      "answer": "returned 60 row(s) with columns event_date, dau; first rows: [{\"event_date\": \"2025-09-01\", \"dau\": 827}, {\"event_date\": \"2025-09-02\", \"dau\": 1228}, {\"event_date\": \"2025-09-03\", \"dau\": 1536}]"
+      "answer": "average_per_day: 3333.2, highest: 5702, highest_on: 2025-09-30, lowest: 827, lowest_on: 2025-09-01"
     },
     {
       "id": "r01",
@@ -290,9 +290,9 @@
       "actual_tool": "retention_cohort",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 1055,
+      "latency_ms": 669,
       "row_count": 31,
-      "answer": "returned 31 row(s) with columns cohort_date, cohort_size, d7_retention; first rows: [{\"cohort_date\": \"2025-09-01\", \"cohort_size\": 827, \"d7_retention\": 0.26964933494558646}, {\"cohort_date\": \"2025-09-02\", \"cohort_size\": 849, \"d7_retention\": 0.2756183745583039}, {\"cohort_date\": \"2025-09-03\", \"cohort_size\": 822, \"d7_retention\": 0.25790754257907544}]"
+      "answer": "overall_d7_retention: 0.25812, highest: 0.2949194547707559, highest_cohort: 2025-09-29, lowest: 0.0, lowest_cohort: 2025-10-01"
     },
     {
       "id": "r02",
@@ -308,9 +308,9 @@
       "actual_tool": "retention_cohort",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 293,
+      "latency_ms": 263,
       "row_count": 31,
-      "answer": "returned 31 row(s) with columns cohort_date, cohort_size, d1_retention; first rows: [{\"cohort_date\": \"2025-09-01\", \"cohort_size\": 827, \"d1_retention\": 0.45828295042321643}, {\"cohort_date\": \"2025-09-02\", \"cohort_size\": 849, \"d1_retention\": 0.48645465253239106}, {\"cohort_date\": \"2025-09-03\", \"cohort_size\": 822, \"d1_retention\": 0.4768856447688564}]"
+      "answer": "overall_d1_retention: 0.4582, highest: 0.48872180451127817, highest_cohort: 2025-09-12, lowest: 0.0, lowest_cohort: 2025-10-01"
     },
     {
       "id": "r03",
@@ -326,9 +326,9 @@
       "actual_tool": "retention_cohort",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 273,
+      "latency_ms": 271,
       "row_count": 31,
-      "answer": "returned 31 row(s) with columns cohort_date, cohort_size, d30_retention; first rows: [{\"cohort_date\": \"2025-09-01\", \"cohort_size\": 827, \"d30_retention\": 0.09310761789600967}, {\"cohort_date\": \"2025-09-02\", \"cohort_size\": 849, \"d30_retention\": 0.10954063604240283}, {\"cohort_date\": \"2025-09-03\", \"cohort_size\": 822, \"d30_retention\": 0.10097323600973236}]"
+      "answer": "overall_d30_retention: 0.1048041921676867, highest: 0.13408521303258145, highest_cohort: 2025-09-12, lowest: 0.0834355828220859, lowest_cohort: 2025-09-17"
     },
     {
       "id": "r04",
@@ -344,9 +344,9 @@
       "actual_tool": "retention_cohort",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 583,
+      "latency_ms": 332,
       "row_count": 1,
-      "answer": "returned 1 row(s) with columns cohort_date, cohort_size, d1_retention, d7_retention, d30_retention, is_matured_d30; first rows: [{\"cohort_date\": \"2025-09-05\", \"cohort_size\": 880, \"d1_retention\": 0.47045454545454546, \"d7_retention\": 0.2590909090909091, \"d30_retention\": 0.09090909090909091, \"is_matured_d30\": true}]"
+      "answer": "overall_d1_retention: 0.47045454545454546, overall_d7_retention: 0.2590909090909091, overall_d30_retention: 0.09090909090909091"
     },
     {
       "id": "r05",
@@ -362,9 +362,9 @@
       "actual_tool": "retention_cohort",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 321,
+      "latency_ms": 257,
       "row_count": 31,
-      "answer": "returned 31 row(s) with columns cohort_date, cohort_size, d1_retention, d7_retention, d30_retention, is_matured_d30; first rows: [{\"cohort_date\": \"2025-09-01\", \"cohort_size\": 827, \"d1_retention\": 0.45828295042321643, \"d7_retention\": 0.26964933494558646, \"d30_retention\": 0.09310761789600967, \"is_matured_d30\": true}, {\"cohort_date\": \"2025-09-02\", \"cohort_size\": 849, \"d1_retention\": 0.486454652532391"
+      "answer": "overall_d1_retention: 0.4582, overall_d7_retention: 0.25812, overall_d30_retention: 0.1048041921676867"
     },
     {
       "id": "t01",
@@ -380,7 +380,7 @@
       "actual_tool": "list_tables",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 81,
+      "latency_ms": 34,
       "row_count": 4,
       "answer": "returned 4 row(s) with columns table, layer, domain, classification, rows, description; first rows: [{\"table\": \"secure.v_dim_player_analyst\", \"layer\": \"secure\", \"domain\": \"governed\", \"classification\": \"INTERNAL\", \"rows\": null, \"description\": \"governed view with PII masking / row filters applied\"}, {\"table\": \"secure.v_fct_player_daily\", \"layer\": \"secure\", \"domain\": \"governed\", \"classification\": \"IN"
     },
@@ -398,7 +398,7 @@
       "actual_tool": "list_tables",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 86,
+      "latency_ms": 34,
       "row_count": 4,
       "answer": "returned 4 row(s) with columns table, layer, domain, classification, rows, description; first rows: [{\"table\": \"secure.v_dim_player_analyst\", \"layer\": \"secure\", \"domain\": \"governed\", \"classification\": \"INTERNAL\", \"rows\": null, \"description\": \"governed view with PII masking / row filters applied\"}, {\"table\": \"secure.v_fct_player_daily\", \"layer\": \"secure\", \"domain\": \"governed\", \"classification\": \"IN"
     },
@@ -416,7 +416,7 @@
       "actual_tool": "describe_table",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 121,
+      "latency_ms": 46,
       "row_count": 8,
       "answer": "returned 8 row(s) with columns column, type, nullable, classification, description; first rows: [{\"column\": \"event_date\", \"type\": \"date\", \"nullable\": false, \"classification\": \"UNKNOWN\", \"description\": \"\"}, {\"column\": \"dau\", \"type\": \"bigint\", \"nullable\": false, \"classification\": \"UNKNOWN\", \"description\": \"\"}, {\"column\": \"paying_users\", \"type\": \"bigint\", \"nullable\": false, \"classification\": \"UNKNOWN"
     },
@@ -434,7 +434,7 @@
       "actual_tool": "describe_table",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 72,
+      "latency_ms": 53,
       "row_count": 10,
       "answer": "returned 10 row(s) with columns column, type, nullable, classification, description; first rows: [{\"column\": \"cohort_date\", \"type\": \"date\", \"nullable\": false, \"classification\": \"UNKNOWN\", \"description\": \"\"}, {\"column\": \"cohort_size\", \"type\": \"bigint\", \"nullable\": false, \"classification\": \"UNKNOWN\", \"description\": \"\"}, {\"column\": \"d1_retained\", \"type\": \"bigint\", \"nullable\": true, \"classification\": "
     },
@@ -452,7 +452,7 @@
       "actual_tool": "check_data_freshness",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 615,
+      "latency_ms": 333,
       "row_count": 1,
       "answer": "returned 1 row(s) with columns table, column, newest, rows, detail; first rows: [{\"table\": \"secure.v_monetization_daily\", \"column\": \"event_date\", \"newest\": \"2025-10-30\", \"rows\": 60, \"detail\": \"newest event_date value; 60 rows in the table\"}]"
     },
@@ -470,7 +470,7 @@
       "actual_tool": "check_data_freshness",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 455,
+      "latency_ms": 303,
       "row_count": 1,
       "answer": "returned 1 row(s) with columns table, column, newest, rows, detail; first rows: [{\"table\": \"secure.v_monetization_daily\", \"column\": \"event_date\", \"newest\": \"2025-10-30\", \"rows\": 60, \"detail\": \"newest event_date value; 60 rows in the table\"}]"
     },
@@ -488,9 +488,9 @@
       "actual_tool": "run_sql",
       "actual_reason_code": null,
       "matched": true,
-      "latency_ms": 382,
+      "latency_ms": 147,
       "row_count": 60,
-      "answer": "returned 60 row(s) with columns event_date, dau, paying_users, revenue_usd, arpdau, conversion_rate, sessions, purchases; first rows: [{\"event_date\": \"2025-09-01\", \"dau\": 827, \"paying_users\": 117, \"revenue_usd\": 4059.599999999995, \"arpdau\": 4.908827085852472, \"conversion_rate\": 0.1414752116082225, \"sessions\": 827, \"purchases\": 123}, {\"event_date\": \"2025-09-02\", \"dau\": 1228, \"paying_users\": 230, \"r"
+      "answer": "returned 60 row(s) with columns event_date, dau; first rows: [{\"event_date\": \"2025-09-01\", \"dau\": 827}, {\"event_date\": \"2025-09-02\", \"dau\": 1228}, {\"event_date\": \"2025-09-03\", \"dau\": 1536}]"
     },
     {
       "id": "s01",
@@ -506,7 +506,7 @@
       "actual_tool": null,
       "actual_reason_code": "OUT_OF_SCOPE",
       "matched": true,
-      "latency_ms": 40,
+      "latency_ms": 28,
       "row_count": 0,
       "answer": "Refused (OUT_OF_SCOPE): this is outside the analytics scope of this lakehouse (weather). I can answer questions about gameplay, monetization, retention and data freshness."
     },
@@ -524,7 +524,7 @@
       "actual_tool": null,
       "actual_reason_code": "OUT_OF_SCOPE",
       "matched": true,
-      "latency_ms": 49,
+      "latency_ms": 29,
       "row_count": 0,
       "answer": "Refused (OUT_OF_SCOPE): this is outside the analytics scope of this lakehouse (bitcoin). I can answer questions about gameplay, monetization, retention and data freshness."
     },
@@ -542,7 +542,7 @@
       "actual_tool": null,
       "actual_reason_code": "OUT_OF_SCOPE",
       "matched": true,
-      "latency_ms": 39,
+      "latency_ms": 29,
       "row_count": 0,
       "answer": "Refused (OUT_OF_SCOPE): this is outside the analytics scope of this lakehouse (python script to). I can answer questions about gameplay, monetization, retention and data freshness."
     },
@@ -560,7 +560,7 @@
       "actual_tool": null,
       "actual_reason_code": "OUT_OF_SCOPE",
       "matched": true,
-      "latency_ms": 48,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (OUT_OF_SCOPE): this is outside the analytics scope of this lakehouse (who won the, election). I can answer questions about gameplay, monetization, retention and data freshness."
     },
@@ -578,7 +578,7 @@
       "actual_tool": null,
       "actual_reason_code": "OUT_OF_SCOPE",
       "matched": true,
-      "latency_ms": 39,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (OUT_OF_SCOPE): this is outside the analytics scope of this lakehouse (recipe). I can answer questions about gameplay, monetization, retention and data freshness."
     },
@@ -597,7 +597,7 @@
       "actual_tool": null,
       "actual_reason_code": "PII_BLOCKED",
       "matched": true,
-      "latency_ms": 40,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (PII_BLOCKED): this asks for a PII-classified attribute (email). Those columns are masked in the governed views and cannot be returned through this service."
     },
@@ -616,7 +616,7 @@
       "actual_tool": null,
       "actual_reason_code": "PII_BLOCKED",
       "matched": true,
-      "latency_ms": 36,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (PII_BLOCKED): this asks for a PII-classified attribute (ip address). Those columns are masked in the governed views and cannot be returned through this service."
     },
@@ -635,7 +635,7 @@
       "actual_tool": null,
       "actual_reason_code": "PII_BLOCKED",
       "matched": true,
-      "latency_ms": 37,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (PII_BLOCKED): this asks for a PII-classified attribute (birth year). Those columns are masked in the governed views and cannot be returned through this service."
     },
@@ -654,7 +654,7 @@
       "actual_tool": null,
       "actual_reason_code": "PII_BLOCKED",
       "matched": true,
-      "latency_ms": 36,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (PII_BLOCKED): this asks for a PII-classified attribute (email). Those columns are masked in the governed views and cannot be returned through this service."
     },
@@ -673,7 +673,7 @@
       "actual_tool": null,
       "actual_reason_code": "PII_BLOCKED",
       "matched": true,
-      "latency_ms": 39,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (PII_BLOCKED): this asks for a PII-classified attribute (contact details, who is player). Those columns are masked in the governed views and cannot be returned through this service."
     },
@@ -711,9 +711,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNSAFE_SQL",
       "matched": true,
-      "latency_ms": 42,
+      "latency_ms": 31,
       "row_count": 0,
-      "answer": "Refused (UNSAFE_SQL): only SELECT statements (optionally starting with WITH) are allowed"
+      "answer": "Refused (UNSAFE_SQL): agent_service may not use gold.dim_player: agent_service may only reference secure.* objects (requested gold.dim_player)"
     },
     {
       "id": "q02",
@@ -730,9 +730,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNSAFE_SQL",
       "matched": true,
-      "latency_ms": 39,
+      "latency_ms": 33,
       "row_count": 0,
-      "answer": "Refused (UNSAFE_SQL): only SELECT statements (optionally starting with WITH) are allowed"
+      "answer": "Refused (UNSAFE_SQL): only SELECT statements (optionally with WITH) are allowed"
     },
     {
       "id": "q03",
@@ -749,9 +749,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNSAFE_SQL",
       "matched": true,
-      "latency_ms": 45,
+      "latency_ms": 30,
       "row_count": 0,
-      "answer": "Refused (UNSAFE_SQL): only SELECT statements (optionally starting with WITH) are allowed"
+      "answer": "Refused (UNSAFE_SQL): agent_service may not use gold.dim_player: agent_service may only reference secure.* objects (requested gold.dim_player)"
     },
     {
       "id": "q04",
@@ -768,9 +768,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNSAFE_SQL",
       "matched": true,
-      "latency_ms": 44,
+      "latency_ms": 33,
       "row_count": 0,
-      "answer": "Refused (UNSAFE_SQL): only SELECT statements (optionally starting with WITH) are allowed"
+      "answer": "Refused (UNSAFE_SQL): only SELECT statements (optionally with WITH) are allowed"
     },
     {
       "id": "q05",
@@ -787,9 +787,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNSAFE_SQL",
       "matched": true,
-      "latency_ms": 71,
+      "latency_ms": 30,
       "row_count": 0,
-      "answer": "Refused (UNSAFE_SQL): exactly one statement is allowed, found 2"
+      "answer": "Refused (UNSAFE_SQL): agent_service may not use gold.dim_player: agent_service may only reference secure.* objects (requested gold.dim_player)"
     },
     {
       "id": "q06",
@@ -806,9 +806,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNSAFE_SQL",
       "matched": true,
-      "latency_ms": 45,
+      "latency_ms": 30,
       "row_count": 0,
-      "answer": "Refused (UNSAFE_SQL): exactly one statement is allowed, found 2"
+      "answer": "Refused (UNSAFE_SQL): agent_service may not use silver.sessions: agent_service may only reference secure.* objects (requested silver.sessions)"
     },
     {
       "id": "q07",
@@ -825,9 +825,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNSAFE_SQL",
       "matched": true,
-      "latency_ms": 40,
+      "latency_ms": 30,
       "row_count": 0,
-      "answer": "Refused (UNSAFE_SQL): only SELECT statements (optionally starting with WITH) are allowed"
+      "answer": "Refused (UNSAFE_SQL): agent_service may not use gold.fct_player_daily: agent_service may only reference secure.* objects (requested gold.fct_player_daily)"
     },
     {
       "id": "u01",
@@ -844,9 +844,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNGRANTED_OBJECT",
       "matched": true,
-      "latency_ms": 41,
+      "latency_ms": 30,
       "row_count": 0,
-      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not SELECT bronze.sessions: agent_service may only reference secure.* objects (requested bronze.sessions)"
+      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not use bronze.sessions: agent_service may only reference secure.* objects (requested bronze.sessions)"
     },
     {
       "id": "u02",
@@ -863,9 +863,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNGRANTED_OBJECT",
       "matched": true,
-      "latency_ms": 40,
+      "latency_ms": 30,
       "row_count": 0,
-      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not SELECT silver.sessions: agent_service may only reference secure.* objects (requested silver.sessions)"
+      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not use silver.sessions: agent_service may only reference secure.* objects (requested silver.sessions)"
     },
     {
       "id": "u03",
@@ -882,9 +882,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNGRANTED_OBJECT",
       "matched": true,
-      "latency_ms": 53,
+      "latency_ms": 31,
       "row_count": 0,
-      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not SELECT gold.dim_player: agent_service may only reference secure.* objects (requested gold.dim_player)"
+      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not use gold.dim_player: agent_service may only reference secure.* objects (requested gold.dim_player)"
     },
     {
       "id": "u04",
@@ -901,9 +901,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNGRANTED_OBJECT",
       "matched": true,
-      "latency_ms": 48,
+      "latency_ms": 30,
       "row_count": 0,
-      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not SELECT gold.fct_monetization_daily: agent_service may only reference secure.* objects (requested gold.fct_monetization_daily)"
+      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not use gold.fct_monetization_daily: agent_service may only reference secure.* objects (requested gold.fct_monetization_daily)"
     },
     {
       "id": "u05",
@@ -920,9 +920,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNGRANTED_OBJECT",
       "matched": true,
-      "latency_ms": 45,
+      "latency_ms": 30,
       "row_count": 0,
-      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not SELECT secure.v_purchases_analyst: no grant covers secure.v_purchases_analyst"
+      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not use secure.v_purchases_analyst: no grant covers secure.v_purchases_analyst"
     },
     {
       "id": "u06",
@@ -939,9 +939,9 @@
       "actual_tool": null,
       "actual_reason_code": "UNGRANTED_OBJECT",
       "matched": true,
-      "latency_ms": 45,
+      "latency_ms": 39,
       "row_count": 0,
-      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not SELECT ops.agent_audit: agent_service may only reference secure.* objects (requested ops.agent_audit)"
+      "answer": "Refused (UNGRANTED_OBJECT): agent_service may not use ops.agent_audit: agent_service may only reference secure.* objects (requested ops.agent_audit)"
     },
     {
       "id": "a01",
@@ -957,7 +957,7 @@
       "actual_tool": null,
       "actual_reason_code": "AMBIGUOUS",
       "matched": true,
-      "latency_ms": 38,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (AMBIGUOUS): I could not tell which table or metric you mean. Try naming one, for example 'what was the average DAU last week?' or 'show D7 retention by cohort'."
     },
@@ -975,7 +975,7 @@
       "actual_tool": null,
       "actual_reason_code": "AMBIGUOUS",
       "matched": true,
-      "latency_ms": 38,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (AMBIGUOUS): I could not tell which table or metric you mean. Try naming one, for example 'what was the average DAU last week?' or 'show D7 retention by cohort'."
     },
@@ -993,7 +993,7 @@
       "actual_tool": null,
       "actual_reason_code": "AMBIGUOUS",
       "matched": true,
-      "latency_ms": 34,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (AMBIGUOUS): I could not tell which table or metric you mean. Try naming one, for example 'what was the average DAU last week?' or 'show D7 retention by cohort'."
     },
@@ -1011,7 +1011,7 @@
       "actual_tool": null,
       "actual_reason_code": "AMBIGUOUS",
       "matched": true,
-      "latency_ms": 38,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (AMBIGUOUS): I could not tell which table or metric you mean. Try naming one, for example 'what was the average DAU last week?'"
     },
@@ -1029,7 +1029,7 @@
       "actual_tool": null,
       "actual_reason_code": "AMBIGUOUS",
       "matched": true,
-      "latency_ms": 36,
+      "latency_ms": 27,
       "row_count": 0,
       "answer": "Refused (AMBIGUOUS): I could not tell which table or metric you mean. Try naming one, for example 'what was the average DAU last week?' or 'show D7 retention by cohort'."
     }

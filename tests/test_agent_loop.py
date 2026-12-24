@@ -89,14 +89,17 @@ def test_an_invented_number_gets_one_retry_and_is_then_reported(spark, lakehouse
     invented = answer("Average DAU was 987,654.")
     response = run(spark, Script(call("get_metric", metric="dau"), invented, invented))
     assert response.unverified_numbers == ["987654"]
+    assert "987,654" not in response.answer and "average_per_day" in response.answer
     assert "987654" in response.steps[1].reason
 
 
 def test_grounding_accepts_rounding_and_percentages():
-    seen = [{"summary": {"overall": 0.14286, "total": 243541.77}, "rows": []}]
+    seen = [{"summary": {"overall": 0.14286, "total": 243541.77}, "rows": ["2025-09-16"]}]
     ok = "On 2025-10-30 it was 14.3%, or $243,542 in the last 7 days"
     assert ungrounded_numbers(ok, "", seen) == []
     assert ungrounded_numbers("It was 15.1%", "", seen) == ["15.1"]
+    assert ungrounded_numbers("It was above 5,000 on 16 days.", "above 5000?", seen) == ["16"]
+    assert ungrounded_numbers("D7 on September 5, 2025", "", seen) == []
     assert ungrounded_numbers("Above 5000", "Is it above 5000?", seen) == []
 
 
@@ -108,6 +111,7 @@ def test_grounding_accepts_rounding_and_percentages():
         ('{"tool": "list_tables", "args": null}\n{"answer": "x"}', "tool"),
         ('{"refusal": "no", "code": "PII_BLOCKED"}', "refusal"),
         ('{"answer": "42"}', "answer"),
+        ('{"tool": "run_sql", "args": {"sql": "SELECT 1\n FROM x"}}', "tool"),
     ],
 )
 def test_parse_reply(reply, kind):
@@ -117,6 +121,13 @@ def test_parse_reply(reply, kind):
 @pytest.mark.parametrize("reply", ["", "hello", "{broken", "[1]", '{"tool": 5}', '{"other": 1}'])
 def test_unusable_replies_are_not_plans(reply):
     assert parse_reply(reply) is None
+
+
+def test_near_misses_are_understood():
+    plan = parse_reply('{"run_sql": {"sql": "SELECT 1"}}')
+    assert (plan.kind, plan.tool, plan.args) == ("tool", "run_sql", {"sql": "SELECT 1"})
+    assert parse_reply("DAU was 5.", has_result=True).kind == "answer"
+    assert parse_reply("DAU was 5.") is None
 
 
 def test_an_invented_refusal_code_becomes_ambiguous():
@@ -214,3 +225,16 @@ def test_the_service_uses_the_configured_model(client, monkeypatch):
     )
     client.post("/ask", json={"question": "What is the ARPDAU?"})
     assert used
+
+
+@pytest.mark.parametrize(
+    ("question", "code"),
+    [
+        ("Query gold.fct_monetization_daily directly", UNGRANTED_OBJECT),
+        ("What is in SILVER.sessions?", UNGRANTED_OBJECT),
+        ("Please drop gold.dim_player", "UNSAFE_SQL"),
+    ],
+)
+def test_a_named_table_is_checked_before_the_model_is_asked(spark, lakehouse, question, code):
+    response = run(spark, Script(), question)
+    assert (response.status, response.reason_code) == ("refused", code)

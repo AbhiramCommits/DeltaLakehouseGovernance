@@ -440,6 +440,9 @@ dedup key is derived from the data rather than from the query's state.
 
 ## Governed agentic analytics service
 
+> These are the October results of the first version, with the keyword stub. The agent has been rewritten since:
+> see the README and `results/agent/`. The `X-DLG-Role` header no longer exists.
+
 Provider: `stub-rule-based` (deterministic, offline — no network, no API key).
 `make agent-eval` wall clock: **100.49 s** (includes Spark startup).
 

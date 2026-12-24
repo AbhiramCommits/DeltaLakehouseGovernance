@@ -43,7 +43,7 @@ make serve                # uvicorn on 127.0.0.1:8000
 | `POST` | `/ask` | `{"question": "...", "role": "..."}` |
 | `GET` | `/health` | liveness, roles, tool list, active provider |
 | `GET` | `/tools` | tool registry with JSON schemas |
-| `GET` | `/audit?limit=50` | recent `ops.agent_audit` rows |
+| `GET` | `/audit?limit=50` | recent `ops.agent_audit` rows; needs a key whose role may read that table |
 
 ### Configuration (environment variables)
 
@@ -54,6 +54,7 @@ make serve                # uvicorn on 127.0.0.1:8000
 | `DLG_LLM_BASE_URL` | *(unset)* | OpenAI-compatible endpoint; unset ⇒ deterministic stub |
 | `DLG_LLM_API_KEY` | *(unset)* | bearer token for the endpoint |
 | `DLG_LLM_MODEL` | `stub-rule-based` | model name sent to the endpoint |
+| `DLG_API_KEYS` | `{}` | JSON object of key → role; without a key a caller is `agent_service` |
 | `DLG_CATALOG_FILE` | `governance/catalog.yml` | catalog / classification source |
 | `DLG_ROLES_FILE` | `governance/roles.yml` | grant matrix |
 | `DLG_SPARK_LOG_LEVEL` | `ERROR` | Spark log level |
@@ -63,7 +64,7 @@ make serve                # uvicorn on 127.0.0.1:8000
 The service is stateless apart from two Delta tables (`ops.agent_audit`) and the
 Spark session, so it scales horizontally:
 
-* run N replicas behind a load balancer; the role travels in the `X-DLG-Role`
+* run N replicas behind a load balancer; the role comes from the API key in the `Authorization`
   header, so no session affinity is required;
 * point `DLG_LLM_BASE_URL` at a managed endpoint (or leave it unset to ship the
   deterministic planner in front of read-only traffic);
@@ -94,9 +95,9 @@ Two invariants are enforced in code, not just documented:
 2. `check_access` denies with `DENY_ROLE_SCOPE_VIOLATION` for any `agent_service`
    request that is not `secure.*`, regardless of grants.
 
-The role is taken from the `X-DLG-Role` header; a body `role` is accepted only if
-it is a known role and the header is absent, so a caller cannot escalate through
-the payload.
+A request runs as `agent_service`. A caller gets another role only with a key from
+`DLG_API_KEYS` (JSON, `{"<key>": "<role>"}`), sent as `Authorization: Bearer <key>`. The
+role belongs to the key and cannot be chosen in the request.
 
 ## 4. Versioning and promoting an eval suite
 

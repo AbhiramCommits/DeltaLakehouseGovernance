@@ -35,7 +35,9 @@ __all__ = [
 #: What the planner is allowed to choose between (kept in one place so the
 #: system prompt and the stub can never drift apart).
 TOOL_SPECS: dict[str, str] = {
-    "list_tables": "List the tables and governed views the caller may read. No arguments.",
+    "list_tables": (
+        "The tables and views the caller may read, when that is the question. No arguments."
+    ),
     "describe_table": 'Column names and types of one table. args: {"table": "secure.<name>"}',
     "get_metric": (
         "One metric per day (or per region), with its overall value, average, highest and lowest. "
@@ -326,16 +328,28 @@ Tools:
 _REFUSAL_CODES = ("OUT_OF_SCOPE", "PII_BLOCKED", "UNSAFE_SQL", "AMBIGUOUS")
 
 
-def parse_reply(content: str) -> AgentPlan | None:
-    """Turn a model reply into a plan, or ``None`` if it is not one of the three forms."""
+def parse_reply(content: str, has_result: bool = False) -> AgentPlan | None:
+    """Turn a model reply into a plan, or ``None`` if it is not one of the three forms.
+
+    Two near misses are accepted: ``{"<tool>": {args}}``, and, once there is a tool
+    result, an answer in plain text.
+    """
     text = (content or "").strip()
+    if has_result and text and "{" not in text:
+        return AgentPlan(kind="answer", summary=text)
     start = text.find("{")
     try:
-        payload, _ = json.JSONDecoder().raw_decode(text[start:]) if start >= 0 else (None, 0)
+        payload, _ = (
+            json.JSONDecoder(strict=False).raw_decode(text[start:]) if start >= 0 else (None, 0)
+        )
     except json.JSONDecodeError:
         return None
     if not isinstance(payload, dict):
         return None
+    if len(payload) == 1:
+        (name, args), *_ = payload.items()
+        if name in TOOL_SPECS and isinstance(args, dict):
+            return AgentPlan(kind="tool", tool=name, args=args)
     if isinstance(payload.get("tool"), str) and isinstance(payload.get("args") or {}, dict):
         return AgentPlan(kind="tool", tool=payload["tool"], args=payload.get("args") or {})
     if payload.get("refusal"):
@@ -398,13 +412,14 @@ class OpenAICompatProvider:
             )
 
         content = self._complete(messages)
-        plan = parse_reply(content)
+        has_result = any(o.get("status") == "ok" for o in observations or [])
+        plan = parse_reply(content, has_result)
         if plan is None:
             messages += [
                 {"role": "assistant", "content": content},
                 {"role": "user", "content": "Reply with one JSON object in one of the forms."},
             ]
-            plan = parse_reply(self._complete(messages))
+            plan = parse_reply(self._complete(messages), has_result)
         return plan or AgentPlan(
             kind="refusal", reason_code="MODEL_ERROR", reason="the model gave no usable reply"
         )
