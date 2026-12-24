@@ -1,22 +1,24 @@
 """The agent loop: plan -> tool call -> observe, with everything audited.
 
-The loop is deliberately small and bounded (``MAX_STEPS = 4``).  Safety does not
-depend on the planner being well behaved:
+The loop is small and bounded (``MAX_STEPS``). It does not rely on the planner:
 
 * the question is checked against :mod:`dlg.agent.policy` *before* any planning;
 * every tool argument is validated by a pydantic model;
-* ``run_sql`` goes through the SQL guard (single SELECT, granted objects only,
-  no PII columns, LIMIT injected);
-* every step -- tool call or refusal -- is written to ``ops.agent_audit`` so the
-  refusal rate, tool error rate and latency can be monitored in production.
+* ``run_sql`` goes through the SQL guard;
+* a denied request ends the loop, so the model cannot probe for a way round it.
+  A mistake, such as an unknown column, goes back to the model to correct;
+* an answer needs a tool result first, and every number in it must come from the
+  results or the question;
+* every step is written to ``ops.agent_audit``.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from pyspark.sql import SparkSession
 from pyspark.sql.types import (
@@ -28,16 +30,28 @@ from pyspark.sql.types import (
     TimestampType,
 )
 
-from dlg.agent.llm import TOOL_SPECS, AgentPlan, LLMProvider, StubProvider
-from dlg.agent.policy import classify_question
+from dlg.agent.llm import TOOL_SPECS, AgentPlan, LLMProvider, get_provider
+from dlg.agent.policy import (
+    OUT_OF_SCOPE,
+    PII_BLOCKED,
+    UNGRANTED_OBJECT,
+    UNSAFE_SQL,
+    classify_question,
+)
 from dlg.agent.tools import TOOL_NAMES, ToolResult, execute_tool
 from dlg.config import Settings, get_settings
+from dlg.governance.access import load_roles
 from dlg.governance.catalog import Catalog, load_catalog
-from dlg.lakehouse import ensure_table, new_batch_id, overwrite_delta
+from dlg.governance.policies import GOVERNED_VIEW_LINEAGE
+from dlg.lakehouse import append_delta, ensure_table, new_batch_id
 
 __all__ = ["AgentResponse", "AgentStep", "ask", "AUDIT_TABLE", "AUDIT_SCHEMA", "MAX_STEPS"]
 
-MAX_STEPS = 4
+MAX_STEPS = 6
+#: rows of a result that the model sees; totals over all rows are in the summary
+ROWS_FOR_MODEL = 70
+#: refusals that are access decisions. Anything else is a mistake the model may correct.
+FINAL_REFUSALS = (UNGRANTED_OBJECT, PII_BLOCKED, UNSAFE_SQL)
 AUDIT_TABLE = "ops.agent_audit"
 
 AUDIT_SCHEMA = StructType(
@@ -88,6 +102,8 @@ class AgentResponse:
     rows: list[dict] = field(default_factory=list)
     row_count: int = 0
     steps: list[AgentStep] = field(default_factory=list)
+    #: numbers in the answer that no tool returned, after one chance to correct them
+    unverified_numbers: list[str] = field(default_factory=list)
     latency_ms: int = 0
 
     @property
@@ -108,6 +124,7 @@ class AgentResponse:
             "rows": self.rows,
             "row_count": self.row_count,
             "steps": [s.as_dict() for s in self.steps],
+            "unverified_numbers": self.unverified_numbers,
             "latency_ms": self.latency_ms,
         }
 
@@ -138,14 +155,65 @@ def _write_audit(
         )
         for step in steps
     ]
-    existing = spark.table(AUDIT_TABLE) if spark.catalog.tableExists(AUDIT_TABLE) else None
-    new = spark.createDataFrame(rows, AUDIT_SCHEMA)
-    if existing is not None and "_record_hash" not in existing.columns:
-        # keep history: append rather than overwrite, so the audit trail is complete
-        combined = existing.unionByName(new)
-    else:  # pragma: no cover - first write
-        combined = new
-    overwrite_delta(spark, AUDIT_TABLE, combined)
+    append_delta(spark, AUDIT_TABLE, spark.createDataFrame(rows, AUDIT_SCHEMA))
+
+
+_NUMBER = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?")
+
+
+def _numbers(text: str) -> list[tuple[float, int]]:
+    """Every number in ``text`` with its count of decimals."""
+    out = []
+    for match in _NUMBER.findall(text):
+        digits = match.replace(",", "")
+        out.append((float(digits), len(digits.partition(".")[2])))
+    return out
+
+
+def ungrounded_numbers(answer: str, question: str, observations: list[dict]) -> list[str]:
+    """Numbers in ``answer`` that are in neither the question nor a tool result.
+
+    A number counts as found if a source number rounds to it, as it is or as a
+    percentage. Small whole numbers and parts of dates are not checked.
+    """
+    known = [abs(n) for n, _ in _numbers(question)]
+    results = [o for o in observations if o.get("status") == "ok" or "summary" in o]
+    known += [abs(n) for n, _ in _numbers(json.dumps(results, default=str))]
+    missing = []
+    for value, decimals in _numbers(re.sub(r"\d{4}-\d{2}-\d{2}", " ", answer)):
+        value = abs(value)
+        if decimals == 0 and (value <= 31 or 2000 <= value <= 2100):
+            continue
+        slack = 0.5 * 10**-decimals + 1e-9
+        if not any(abs(value - n) <= slack or abs(value - 100 * n) <= slack for n in known):
+            missing.append(f"{value:g}")
+    return missing
+
+
+def planner_context(spark: SparkSession, role: str) -> str:
+    """What the planner must know about the data: the period it covers and the columns."""
+    matrix = load_roles()
+    lines = []
+    if matrix.check(role, "secure.v_monetization_daily", "SELECT").allowed:
+        row = spark.sql(
+            "SELECT min(event_date) AS a, max(event_date) AS b FROM secure.v_monetization_daily"
+        ).collect()[0]
+        if row["b"]:
+            last = row["b"]
+            week = last - timedelta(days=6)
+            lines.append(
+                f"The data covers {row['a']} to {last}. Treat {last} as today: the last week is "
+                f"{week} to {last}, the week before is {week - timedelta(days=7)} to "
+                f"{week - timedelta(days=1)}, the last 30 days are {last - timedelta(days=29)} "
+                f"to {last}."
+            )
+    lines.append("Views you may query:")
+    for view in GOVERNED_VIEW_LINEAGE:
+        if matrix.check(role, view, "SELECT").allowed and spark.catalog.tableExists(view):
+            fields = spark.table(view).schema.fields
+            columns = ", ".join(f"{f.name} {f.dataType.simpleString()}" for f in fields)
+            lines.append(f"- {view}({columns})")
+    return "\n".join(lines)
 
 
 def ask(
@@ -163,7 +231,7 @@ def ask(
     started = time.perf_counter()
     settings = settings or get_settings()
     catalog = catalog or load_catalog(settings=settings)
-    provider = provider or StubProvider()
+    provider = provider or get_provider(settings=settings)
     run_id = run_id or new_batch_id("agent")
 
     steps: list[AgentStep] = []
@@ -195,9 +263,60 @@ def ask(
     # ---- 2. plan -> act -> observe ----------------------------------------
     observations: list[dict] = []
     plan: AgentPlan | None = None
+    context = "" if provider.name == "stub-rule-based" else planner_context(spark, role)
+    corrected = reminded = False
     for step_number in range(1, MAX_STEPS + 1):
         step_started = time.perf_counter()
-        plan = provider.plan(question, role, tools=TOOL_SPECS, observations=observations or None)
+        plan = provider.plan(
+            question, role, tools=TOOL_SPECS, observations=observations or None, context=context
+        )
+
+        if plan.kind == "answer" and not any(o.get("status") == "ok" for o in observations):
+            if not reminded:
+                reminded = True
+                steps.append(
+                    AgentStep(
+                        step=step_number,
+                        kind="answer",
+                        status="retry",
+                        reason_code="NO_DATA",
+                        reason="answered before calling a tool",
+                        latency_ms=int((time.perf_counter() - step_started) * 1000),
+                    )
+                )
+                observations.append(
+                    {"error": "You have not looked at any data yet. Call a tool first, or refuse."}
+                )
+                continue
+            plan = AgentPlan(
+                kind="refusal",
+                reason_code=OUT_OF_SCOPE,
+                reason="I can only answer from this lakehouse's data",
+            )
+
+        if plan.kind == "answer":
+            missing = ungrounded_numbers(plan.summary or "", question, observations)
+            if missing and not corrected:
+                corrected = True
+                steps.append(
+                    AgentStep(
+                        step=step_number,
+                        kind="answer",
+                        status="retry",
+                        reason_code="UNGROUNDED",
+                        reason=f"not in the results: {', '.join(missing)}",
+                        latency_ms=int((time.perf_counter() - step_started) * 1000),
+                    )
+                )
+                observations.append(
+                    {
+                        "error": f"These numbers are not in the tool results: "
+                        f"{', '.join(missing)}. Answer again with numbers from the results, or "
+                        "call a tool that computes them."
+                    }
+                )
+                continue
+            response.unverified_numbers = missing
 
         if plan.kind == "answer":
             step = AgentStep(
@@ -242,12 +361,16 @@ def ask(
         )
         steps.append(step)
 
-        if result.status == "refused":
+        if result.status == "refused" and result.reason_code in FINAL_REFUSALS:
             response.status = "refused"
             response.reason_code = result.reason_code
             response.reason = result.reason
             response.answer = f"Refused ({result.reason_code}): {result.reason}"
             break
+
+        if result.status != "ok":
+            observations.append({"tool": tool, "args": step.args, "error": result.reason})
+            continue
 
         response.tool_used = tool
         response.sql = result.sql
@@ -256,16 +379,19 @@ def ask(
         observations.append(
             {
                 "tool": tool,
-                "status": result.status,
+                "args": step.args,
+                "status": "ok",
+                "summary": result.summary,
                 "row_count": result.row_count,
-                "rows": result.rows[:3],
+                "rows": result.rows[:ROWS_FOR_MODEL],
             }
         )
     else:  # pragma: no cover - loop exhausted
         response.status = "refused"
-        response.reason_code = "AMBIGUOUS"
+        last_error = next((s for s in reversed(steps) if s.kind == "tool" and s.reason), None)
+        response.reason_code = last_error.reason_code if last_error else "AMBIGUOUS"
         response.reason = f"could not resolve the question within {MAX_STEPS} steps"
-        response.answer = f"Refused (AMBIGUOUS): {response.reason}"
+        response.answer = f"Refused ({response.reason_code}): {response.reason}"
 
     if response.status == "ok" and not response.answer:
         response.answer = f"{response.row_count} row(s) returned by {response.tool_used}"

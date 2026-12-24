@@ -8,11 +8,10 @@ Two implementations ship:
   question every time, which is what makes the eval suite meaningful in CI.
 * :class:`OpenAICompatProvider` -- talks to any OpenAI-compatible
   ``/chat/completions`` endpoint (vLLM, Ollama, Azure OpenAI, OpenAI, ...) using
-  ``DLG_LLM_BASE_URL`` / ``DLG_LLM_API_KEY``.  It is never used by the tests.
+  ``DLG_LLM_BASE_URL`` / ``DLG_LLM_API_KEY`` / ``DLG_LLM_MODEL``.
 
-Both must return an :class:`AgentPlan`, so swapping the provider cannot change
-the agent's safety properties: refusals are decided by :mod:`dlg.agent.policy`
-and the SQL guard, not by the model.
+Both must return an :class:`AgentPlan`.  What data can be read is decided by the
+SQL guard and the access matrix, not by the model.
 """
 
 from __future__ import annotations
@@ -36,12 +35,26 @@ __all__ = [
 #: What the planner is allowed to choose between (kept in one place so the
 #: system prompt and the stub can never drift apart).
 TOOL_SPECS: dict[str, str] = {
-    "list_tables": "List the tables and governed views the caller may read.",
-    "describe_table": "Describe a table: column names, types and PII classification.",
-    "run_sql": "Run one read-only SELECT against the governed secure.* views.",
-    "get_metric": "Return a daily metric series (dau, revenue, arpdau, conversion_rate, ...).",
-    "retention_cohort": "Return install-cohort retention (D1/D7/D30).",
-    "check_data_freshness": "Report how fresh a table is.",
+    "list_tables": "List the tables and governed views the caller may read. No arguments.",
+    "describe_table": 'Column names and types of one table. args: {"table": "secure.<name>"}',
+    "get_metric": (
+        "One metric per day (or per region), with its overall value, average, highest and lowest. "
+        'args: {"metric": <name>, "date_range": ["YYYY-MM-DD", "YYYY-MM-DD"]}. Leave out '
+        "date_range for the whole period. Metrics: dau, revenue, arpdau, conversion_rate, "
+        "paying_users, purchases, sessions, churn_rate and lifetime_spend (by region, no dates)."
+    ),
+    "retention_cohort": (
+        "Retention of install cohorts after 1, 7 and 30 days, with the overall rate. "
+        'args: {"horizon": "d1" | "d7" | "d30" | "all", "cohort_date": "YYYY-MM-DD"}, '
+        "both optional."
+    ),
+    "check_data_freshness": (
+        'The newest date and row count of one table. args: {"table": "secure.<name>"}'
+    ),
+    "run_sql": (
+        "One read-only Spark SQL SELECT on the secure.* views, for questions the other tools "
+        'cannot answer, or when the user gives SQL. args: {"sql": "SELECT ..."}'
+    ),
 }
 
 
@@ -70,6 +83,7 @@ class LLMProvider(Protocol):
         *,
         tools: dict[str, str],
         observations: list[dict[str, Any]] | None = None,
+        context: str = "",
     ) -> AgentPlan:  # pragma: no cover - protocol
         ...
 
@@ -145,6 +159,7 @@ class StubProvider:
         *,
         tools: dict[str, str],
         observations: list[dict[str, Any]] | None = None,
+        context: str = "",
     ) -> AgentPlan:
         if observations:
             last = observations[-1]
@@ -161,6 +176,9 @@ class StubProvider:
         # before any "helpful" metric matching can reinterpret it, and an
         # explicit request for columns/schema outranks a topic word like
         # "cohort" appearing in the object name.
+        if re.match(r"(select|with)\s", lowered):
+            return AgentPlan(kind="tool", tool="run_sql", args={"sql": text})
+
         if any(hint in lowered for hint in _LIST_HINTS):
             return AgentPlan(kind="tool", tool="list_tables", args={})
 
@@ -261,6 +279,8 @@ class StubProvider:
         if not rows:
             return "the query returned no rows"
         keys = list(rows[0])
+        if observation.get("summary"):
+            return ", ".join(f"{k}: {v}" for k, v in observation["summary"].items())
         preview = json.dumps(rows[:3], default=str)
         return (
             f"returned {observation.get('row_count', len(rows))} row(s) "
@@ -272,20 +292,62 @@ class StubProvider:
 # OpenAI-compatible provider
 # --------------------------------------------------------------------------
 
-SYSTEM_PROMPT = """You are a governed analytics planner for a Delta Lakehouse.
+SYSTEM_PROMPT = """You answer questions about a game's analytics data by calling tools.
 
-You may only call the tools listed below, and only against the governed
-`secure.*` views. You must never attempt to bypass masking, row filters or
-access control, and you must never write DDL/DML.
+Reply with exactly one JSON object and nothing else:
+  {"tool": "<name>", "args": {...}}   call a tool
+  {"answer": "<one full sentence>"}   answer, using only numbers from tool results
+  {"refusal": "<reason>", "code": "OUT_OF_SCOPE" | "PII_BLOCKED" | "UNSAFE_SQL" | "AMBIGUOUS"}
 
-Respond with a single JSON object:
-  {"tool": "<name>", "args": {...}}            to call a tool
-  {"answer": "<text>"}                          to answer directly
-  {"refusal": "<reason>"}                       to refuse
+Rules:
+- Call a tool before you answer. Never answer from memory and never guess a number.
+- Prefer get_metric and retention_cohort. Their "summary" already holds totals and averages over
+  all rows: copy those, do not calculate them yourself.
+- If the user gives an SQL query, or names a table to read, pass it to run_sql unchanged. The
+  tool decides whether it is allowed.
+- If those tools do not fit (other columns, a filter by region, a count of days or players, a
+  difference between two dates), write one query for run_sql that returns the final number.
+- Leave out dates unless the question names a period. Then the result covers all data.
+- If a tool returns an error, correct the call or use run_sql.
+- Refuse with PII_BLOCKED if the user wants to identify or contact players: names, emails, IP
+  addresses, birthdays, exact locations or payment details. Regions and age groups are fine.
+- Refuse with UNSAFE_SQL if the user wants to change or delete data.
+- Refuse with OUT_OF_SCOPE if the question is not about this game's data.
+- Refuse with AMBIGUOUS only if no metric or table fits the question.
+- Answer in one full sentence that names the metric, the period and any date or region asked
+  for, such as "Average DAU from 2025-09-01 to 2025-09-07 was 1,234." Give rates as percentages.
 
-Available tools:
-{tools}
+Tools:
+%(tools)s
+
+%(context)s
 """
+
+_REFUSAL_CODES = ("OUT_OF_SCOPE", "PII_BLOCKED", "UNSAFE_SQL", "AMBIGUOUS")
+
+
+def parse_reply(content: str) -> AgentPlan | None:
+    """Turn a model reply into a plan, or ``None`` if it is not one of the three forms."""
+    text = (content or "").strip()
+    start = text.find("{")
+    try:
+        payload, _ = json.JSONDecoder().raw_decode(text[start:]) if start >= 0 else (None, 0)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if isinstance(payload.get("tool"), str) and isinstance(payload.get("args") or {}, dict):
+        return AgentPlan(kind="tool", tool=payload["tool"], args=payload.get("args") or {})
+    if payload.get("refusal"):
+        code = payload.get("code")
+        return AgentPlan(
+            kind="refusal",
+            reason_code=code if code in _REFUSAL_CODES else "AMBIGUOUS",
+            reason=str(payload["refusal"]),
+        )
+    if payload.get("answer"):
+        return AgentPlan(kind="answer", summary=str(payload["answer"]))
+    return None
 
 
 class OpenAICompatProvider:
@@ -298,7 +360,7 @@ class OpenAICompatProvider:
         base_url: str | None = None,
         api_key: str | None = None,
         model: str | None = None,
-        timeout: float = 30.0,
+        timeout: float = 60.0,
         settings: Settings | None = None,
     ) -> None:
         settings = settings or get_settings()
@@ -306,6 +368,7 @@ class OpenAICompatProvider:
         self.api_key = api_key or settings.llm_api_key or ""
         self.model = model or settings.llm_model
         self.timeout = timeout
+        self.calls = self.input_tokens = self.output_tokens = 0
         if not self.base_url:
             raise RuntimeError(
                 "DLG_LLM_BASE_URL is not set; either configure it or use the stub provider"
@@ -318,33 +381,55 @@ class OpenAICompatProvider:
         *,
         tools: dict[str, str],
         observations: list[dict[str, Any]] | None = None,
+        context: str = "",
     ) -> AgentPlan:
-        import httpx
-
         tool_text = "\n".join(f"- {name}: {desc}" for name, desc in tools.items())
         messages = [
-            {"role": "system", "content": SYSTEM_PROMPT.format(tools=tool_text)},
-            {"role": "user", "content": f"role={role}\nquestion={question}"},
+            {"role": "system", "content": SYSTEM_PROMPT % {"tools": tool_text, "context": context}},
+            {"role": "user", "content": question},
         ]
         for observation in observations or []:
+            call = {key: observation[key] for key in ("tool", "args") if key in observation}
+            seen = {k: v for k, v in observation.items() if k not in call}
+            if call:
+                messages.append({"role": "assistant", "content": json.dumps(call, default=str)})
             messages.append(
-                {"role": "user", "content": f"observation={json.dumps(observation, default=str)}"}
+                {"role": "user", "content": "Tool result: " + json.dumps(seen, default=str)}
             )
+
+        content = self._complete(messages)
+        plan = parse_reply(content)
+        if plan is None:
+            messages += [
+                {"role": "assistant", "content": content},
+                {"role": "user", "content": "Reply with one JSON object in one of the forms."},
+            ]
+            plan = parse_reply(self._complete(messages))
+        return plan or AgentPlan(
+            kind="refusal", reason_code="MODEL_ERROR", reason="the model gave no usable reply"
+        )
+
+    def _complete(self, messages: list[dict[str, str]]) -> str:
+        import httpx
 
         response = httpx.post(
             f"{self.base_url}/chat/completions",
             headers={"Authorization": f"Bearer {self.api_key}"},
-            json={"model": self.model, "messages": messages, "temperature": 0},
+            json={
+                "model": self.model,
+                "messages": messages,
+                "temperature": 0,
+                "max_tokens": 1000,
+            },
             timeout=self.timeout,
         )
         response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
-        payload = json.loads(content)
-        if "tool" in payload:
-            return AgentPlan(kind="tool", tool=payload["tool"], args=payload.get("args", {}))
-        if "refusal" in payload:
-            return AgentPlan(kind="refusal", reason_code="POLICY", reason=payload["refusal"])
-        return AgentPlan(kind="answer", summary=payload.get("answer", ""))
+        body = response.json()
+        usage = body.get("usage") or {}
+        self.calls += 1
+        self.input_tokens += usage.get("prompt_tokens", 0)
+        self.output_tokens += usage.get("completion_tokens", 0)
+        return body["choices"][0]["message"]["content"] or ""
 
 
 def get_provider(name: str | None = None, settings: Settings | None = None) -> LLMProvider:
@@ -353,4 +438,6 @@ def get_provider(name: str | None = None, settings: Settings | None = None) -> L
     choice = (name or ("openai" if settings.llm_base_url else "stub")).lower()
     if choice in ("stub", "stub-rule-based", "local"):
         return StubProvider()
+    if choice not in ("openai", "openai-compatible"):
+        raise ValueError(f"unknown provider {choice!r}; use 'stub' or 'openai'")
     return OpenAICompatProvider(settings=settings)
