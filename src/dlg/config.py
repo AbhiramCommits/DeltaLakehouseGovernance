@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     lake_root: str = "./lakehouse"
     landing_root: str | None = None
     checkpoint_root: str | None = None
+    #: Unity Catalog to use on Databricks. When set, tables are managed by the
+    #: catalog instead of being placed under ``lake_root``.
+    databricks_catalog: str | None = None
 
     # ---- governance ----------------------------------------------------
     catalog_file: str = "governance/catalog.yml"

@@ -78,6 +78,15 @@ def get_spark(app_name: str | None = None, **overrides: Any) -> SparkSession:
     ``get_spark("t", **{"spark.sql.shuffle.partitions": "2"})``).
     """
     global _SESSION
+    settings = get_settings()
+    if settings.databricks_catalog:
+        # Databricks supplies the session. Its SQL mode raises an error on a bad cast,
+        # while this pipeline expects NULL and sends the row to quarantine.
+        session = SparkSession.builder.getOrCreate()
+        session.conf.set("spark.sql.ansi.enabled", "false")
+        session.conf.set("spark.sql.session.timeZone", "UTC")
+        session.sql(f"USE CATALOG `{settings.databricks_catalog}`")
+        return session
     with _LOCK:
         if SparkSession.getActiveSession() is not None:
             _SESSION = SparkSession.getActiveSession()
@@ -85,7 +94,6 @@ def get_spark(app_name: str | None = None, **overrides: Any) -> SparkSession:
         if _SESSION is not None:
             return _SESSION
 
-        settings = get_settings()
         conf = delta_conf(settings, app_name=app_name)
         conf.update(overrides)
 

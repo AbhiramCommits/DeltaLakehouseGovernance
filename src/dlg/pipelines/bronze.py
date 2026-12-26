@@ -28,7 +28,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import StructType
 
 from dlg.config import Settings, get_settings
-from dlg.lakehouse import ensure_table, hash_expr, merge_upsert, new_batch_id
+from dlg.lakehouse import Materialized, ensure_table, hash_expr, merge_upsert, new_batch_id
 from dlg.schemas import (
     BRONZE_SCHEMAS,
     CORRUPT_COLUMN,
@@ -99,7 +99,7 @@ def _read_landing(spark: SparkSession, path: str, dataset: str, fmt: str) -> Dat
 def _relative_source_file(df: DataFrame) -> DataFrame:
     """A machine-independent ``<dataset>/<file>`` provenance string."""
     return df.withColumn(
-        "_source_file", F.regexp_extract(F.input_file_name(), r"([^/]+/[^/]+)$", 1)
+        "_source_file", F.regexp_extract(F.col("_metadata.file_path"), r"([^/]+/[^/]+)$", 1)
     )
 
 
@@ -170,7 +170,8 @@ def ingest_dataset(
     # Spark forbids querying only `_corrupt_record` from a raw file source, so the
     # parsed frame is materialised once (this also avoids re-reading the files for
     # every count below).
-    raw = raw.persist()
+    kept = Materialized(spark, raw, settings)
+    raw = kept.df
     raw_rows = raw.count()
 
     raw_cols = [f.name for f in RAW_SCHEMAS[dataset].fields if f.name != CORRUPT_COLUMN]
@@ -239,7 +240,7 @@ def ingest_dataset(
     quarantine_after = spark.table(QUARANTINE_TABLE).count()
 
     source_files = len({r["_source_file"] for r in raw.select("_source_file").distinct().collect()})
-    raw.unpersist()
+    kept.release()
 
     return BronzeResult(
         dataset=dataset,

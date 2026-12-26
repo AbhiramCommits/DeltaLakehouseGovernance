@@ -72,8 +72,8 @@ def find_java_home() -> str | None:
 def configure_env() -> None:
     """Pin ``SPARK_HOME``/``JAVA_HOME``/``PYSPARK_*`` for this interpreter."""
     global _configured
-    if _configured:
-        return
+    if _configured or os.environ.get("DATABRICKS_RUNTIME_VERSION"):
+        return  # Databricks brings its own Spark and Java
 
     # 1. Force the pip-installed PySpark distribution as SPARK_HOME.  A stray
     #    Homebrew SPARK_HOME silently swaps in a different Spark build.
