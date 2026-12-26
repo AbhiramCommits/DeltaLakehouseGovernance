@@ -28,7 +28,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import StructType
 
 from dlg.config import Settings, get_settings
-from dlg.lakehouse import ensure_table, merge_upsert, new_batch_id
+from dlg.lakehouse import Materialized, ensure_table, merge_upsert, new_batch_id
 from dlg.schemas import BUSINESS_KEYS, QUARANTINE_SCHEMA, SILVER_SCHEMAS
 
 __all__ = [
@@ -264,7 +264,8 @@ def build_dataset(
             .drop("_unknown")
         )
 
-    cleaned = cleaned.persist()
+    kept_cleaned = Materialized(spark, cleaned, settings)
+    cleaned = kept_cleaned.df
 
     rejects = cleaned.filter(F.col("_reject_reason").isNotNull())
     valid = cleaned.filter(F.col("_reject_reason").isNull()).withColumn(
@@ -281,8 +282,9 @@ def build_dataset(
         .drop("_rn")
         .withColumn("_batch_id", F.lit(batch_id))
         .select(*[f.name for f in schema.fields])
-        .persist()
     )
+    kept_deduped = Materialized(spark, deduped, settings)
+    deduped = kept_deduped.df
 
     valid_rows = valid.count()
     dedup_rows_removed = valid_rows - deduped.count()
@@ -346,8 +348,8 @@ def build_dataset(
         seconds=round(time.perf_counter() - started, 2),
     )
 
-    cleaned.unpersist()
-    deduped.unpersist()
+    kept_cleaned.release()
+    kept_deduped.release()
     return result
 
 

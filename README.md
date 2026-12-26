@@ -58,13 +58,34 @@ key and cannot be chosen. The 7B model never wrote such a query in my tests, but
 The pipeline numbers are from October. Details are in [`results/RESULTS.md`](results/RESULTS.md), and the agent's answers in
 [`results/agent/`](results/agent/).
 
+### The same pipeline on Databricks
+
+I ran the whole pipeline on Databricks Free Edition too, as a serverless job with Unity Catalog. Both places run the same file,
+[`full_run.py`](src/dlg/full_run.py), on the same 852,346 input lines.
+
+**All 12 tables have the same contents**, compared with a hash over every business column. The quality checks, the rollback and the second load
+(0 changed rows) match too.
+
+| Step | Laptop (Apple M3, Spark 3.5) | Databricks serverless (Spark 4.2) |
+| --- | ---: | ---: |
+| Bronze | 34 s | 89 s |
+| Silver | 19 s | 68 s |
+| Bronze and silver again | 54 s | 134 s |
+| Gold | 7 s | 19 s |
+| Masked views and quality checks | 13 s | 41 s |
+| Rollback | 5 s | 17 s |
+| Total | 133 s | 368 s |
+
+Databricks was 2.8 times slower here. 233 MB fits easily on one laptop, so this says nothing about large data. It is one run on Databricks, and two on
+the laptop (131 and 133 s). Results are in [`results/databricks/`](results/databricks/).
+
 ## What was checked and what was not
 
 | Checked | Not checked |
 | --- | --- |
-| The full pipeline on one laptop, and a small version in CI | Databricks, S3 or a cluster |
+| The full pipeline on one laptop and on Databricks serverless, and a small version in CI | Streaming and the agent on Databricks; S3; data larger than one machine |
 | One open model, 7B | OpenAI or Anthropic models |
-| 271 tests, including every hole above | Many users at once |
+| 275 tests, including every hole above | Many users at once |
 
 ## Run it
 
@@ -90,6 +111,16 @@ Requests to the service run as `agent_service`. For another role, set `DLG_API_K
 curl -s localhost:8000/ask -H 'Authorization: Bearer <key>' -H 'Content-Type: application/json' \
   -d '{"question": "Which region has the highest churn rate?"}'
 ```
+
+To repeat the Databricks run in your own workspace, with the data from `make setup gen-data`:
+
+```bash
+pip install databricks-sdk
+python databricks/run.py --host https://<workspace>.cloud.databricks.com
+python -m dlg.full_run --compare results/databricks/laptop.json results/databricks/serverless.json
+```
+
+It opens a browser to sign in, puts everything in a new catalog and one folder, and deletes both at the end.
 
 Setup, roles and incidents are in [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
@@ -118,7 +149,7 @@ flowchart LR
 - 30 questions are few. One held-out question is about 7 percentage points.
 - The number check finds invented numbers, not wrong reasoning. "Average" and "maximum" are both real numbers.
 - The email hash has no secret key, so someone with a list of addresses could match them.
-- Access rules live in this Python code and in views. On Databricks, Unity Catalog would enforce them in the engine.
+- Access rules live in this Python code and in views, on Databricks too. I did not set up Unity Catalog grants, row filters or column masks.
 - Tables are registered in a local Derby database, which allows one process at a time.
 
 ## What I learned
@@ -131,3 +162,7 @@ flowchart LR
 - **Code that never ran does not work.** The real-model path had been written and described, and it crashed on its first call.
 - **Never ignore an unknown argument.** The model asked for `region: "APAC"`, the tool dropped it, and the answer was for all regions.
 - **Try to break your own safeguards.** The holes were easy to find once I looked for ways around the check instead of confirming that it worked.
+- **Moving to Databricks is about what the platform does not allow.** Serverless has no cache, no table paths of my own and no direct access to
+  the JVM. Its SQL also stops on a bad cast, where my pipeline expects an empty value and sends the row to quarantine.
+- **Equal row counts are weak proof.** Two tables can have the same count and different values, so I compared a hash of the contents.
+- **A bigger platform is not a faster one.** For 233 MB, my laptop finished in about a third of the time.

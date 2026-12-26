@@ -1,0 +1,105 @@
+{
+  "spark": "4.2.0",
+  "seconds": {
+    "bronze": 89.4,
+    "silver": 68.4,
+    "bronze again": 70.6,
+    "silver again": 62.9,
+    "gold": 18.8,
+    "masked views": 4.1,
+    "quality checks": 36.9,
+    "rollback": 16.6
+  },
+  "total_seconds": 367.7,
+  "tables": {
+    "bronze.sessions": {
+      "rows": 202026,
+      "hash": "2340722788567647413727"
+    },
+    "bronze.match_events": {
+      "rows": 602939,
+      "hash": "-4827119432972654441262"
+    },
+    "bronze.purchases": {
+      "rows": 40272,
+      "hash": "891677654484394873036"
+    },
+    "bronze.quarantine": {
+      "rows": 3061,
+      "hash": "-86980412806201799367"
+    },
+    "silver.sessions": {
+      "rows": 200000,
+      "hash": "-2029589851911293882101"
+    },
+    "silver.match_events": {
+      "rows": 600000,
+      "hash": "-6089789878658531389348"
+    },
+    "silver.purchases": {
+      "rows": 40000,
+      "hash": "-58730832089046702309"
+    },
+    "silver.quarantine": {
+      "rows": 4285,
+      "hash": "-61078309059292627747"
+    },
+    "gold.dim_player": {
+      "rows": 25000,
+      "hash": "301576841637189140040"
+    },
+    "gold.fct_player_daily": {
+      "rows": 223966,
+      "hash": "-336716498985782873590"
+    },
+    "gold.fct_monetization_daily": {
+      "rows": 60,
+      "hash": "64208102336163798405"
+    },
+    "gold.fct_retention_cohort": {
+      "rows": 31,
+      "hash": "-31396260698271363030"
+    }
+  },
+  "headline": {
+    "days_observed": 60,
+    "dau_avg": 3333.2,
+    "dau_max": 5702,
+    "revenue_total_usd": 1193150.13,
+    "arpdau_avg": 5.1456,
+    "conversion_rate_avg": 0.1603,
+    "purchases_total": 40000,
+    "d1_retention_pct": 45.82,
+    "d7_retention_pct": 25.81,
+    "d30_retention_pct": 10.48,
+    "cohorts_d1": 31,
+    "cohorts_d7": 31,
+    "cohorts_d30": 30,
+    "players": 25000,
+    "churned_players": 18120,
+    "churn_rate_pct": 72.48,
+    "avg_lifetime_spend_usd": 47.73
+  },
+  "second_load_changed_rows": 0,
+  "quality": {
+    "total": 57,
+    "pass": 56,
+    "fail": 1
+  },
+  "views": 7,
+  "region_filter": {
+    "dim_player_rows": 25000,
+    "emea_rows_in_base": 8097,
+    "view_rows": 8097,
+    "distinct_regions_in_view": 1
+  },
+  "catalog": {
+    "tables": 12,
+    "differences": 0
+  },
+  "rollback_rows": [
+    40000,
+    80000,
+    40000
+  ]
+}

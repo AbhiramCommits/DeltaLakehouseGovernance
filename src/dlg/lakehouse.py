@@ -9,6 +9,7 @@ quality and governance layers all agree on how tables are named and created.
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
@@ -26,6 +27,7 @@ __all__ = [
     "ensure_table",
     "table_exists",
     "merge_upsert",
+    "Materialized",
     "row_count",
     "delta_history",
     "delta_version",
@@ -87,7 +89,7 @@ def sql_type(data_type: object) -> str:
 def ddl_for(
     table: str,
     schema: StructType,
-    location: str,
+    location: str | None,
     partition_by: Iterable[str] | None = None,
     properties: dict[str, str] | None = None,
 ) -> str:
@@ -97,7 +99,9 @@ def ddl_for(
         nullable = "" if field.nullable else " NOT NULL"
         cols.append(f"  `{field.name}` {sql_type(field.dataType)}{nullable}")
     body = ",\n".join(cols)
-    stmt = f"CREATE TABLE IF NOT EXISTS {table} (\n{body}\n) USING DELTA\nLOCATION '{location}'"
+    stmt = f"CREATE TABLE IF NOT EXISTS {table} (\n{body}\n) USING DELTA"
+    if location:
+        stmt += f"\nLOCATION '{location}'"
     if partition_by:
         parts = ", ".join(f"`{c}`" for c in partition_by)
         stmt += f"\nPARTITIONED BY ({parts})"
@@ -129,19 +133,13 @@ def ensure_table(
     if cdf:
         props["delta.enableChangeDataFeed"] = "true"
     props.update(extra_properties or {})
-    spark.sql(ddl_for(name, schema, ref.path, partition_by=partition_by, properties=props))
+    location = None if ref.settings.databricks_catalog else ref.path
+    spark.sql(ddl_for(name, schema, location, partition_by=partition_by, properties=props))
     return ref
 
 
 def table_exists(spark: SparkSession, name: str) -> bool:
-    try:
-        return spark._jsparkSession.catalog().tableExists(name)
-    except Exception:  # pragma: no cover - defensive
-        try:
-            spark.table(name)
-            return True
-        except Exception:
-            return False
+    return spark.catalog.tableExists(name)
 
 
 def table_columns(spark: SparkSession, name: str) -> list[str]:
@@ -200,6 +198,9 @@ def overwrite_delta(spark: SparkSession, name: str, df: DataFrame) -> None:
     table schema (and therefore schema enforcement) still applies.
     """
     ref = TableRef(name)
+    if ref.settings.databricks_catalog:
+        df.write.mode("overwrite").option("overwriteSchema", "false").saveAsTable(name)
+        return
     df.write.format("delta").mode("overwrite").option("overwriteSchema", "false").option(
         "path", ref.path
     ).save()
@@ -207,7 +208,36 @@ def overwrite_delta(spark: SparkSession, name: str, df: DataFrame) -> None:
 
 def append_delta(spark: SparkSession, name: str, df: DataFrame) -> None:
     """Add rows to an existing table without reading or rewriting the ones it has."""
-    df.write.format("delta").mode("append").option("path", TableRef(name).path).save()
+    ref = TableRef(name)
+    if ref.settings.databricks_catalog:
+        df.write.mode("append").saveAsTable(name)
+        return
+    df.write.format("delta").mode("append").option("path", ref.path).save()
+
+
+class Materialized:
+    """Rows computed once and used several times.
+
+    Spark's cache does this locally. Databricks serverless compute has no cache, so
+    there the rows go to a temporary table that :meth:`release` drops.
+    """
+
+    def __init__(self, spark: SparkSession, df: DataFrame, settings: Settings) -> None:
+        self._spark = spark
+        self._table: str | None = None
+        if settings.databricks_catalog:
+            ensure_database(spark, "ops")
+            self._table = f"ops._tmp_{uuid.uuid4().hex}"
+            df.write.saveAsTable(self._table)
+            self.df = spark.table(self._table)
+        else:
+            self.df = df.persist()
+
+    def release(self) -> None:
+        if self._table:
+            self._spark.sql(f"DROP TABLE IF EXISTS {self._table}")
+        else:
+            self.df.unpersist()
 
 
 # --------------------------------------------------------------------------
